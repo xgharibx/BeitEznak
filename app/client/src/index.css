@@ -1,106 +1,181 @@
 @import "tailwindcss";
 
-@theme {
-  --font-sans: "Instrument Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --font-serif: "Newsreader", Georgia, "Times New Roman", serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+@layer base {
+  :root {
+    --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Plus Jakarta Sans", "IBM Plex Sans Arabic", system-ui, sans-serif;
+    --font-serif: "Newsreader", Georgia, serif;
+    --font-arabic: "IBM Plex Sans Arabic", "Plus Jakarta Sans", sans-serif;
+  }
 
-  --color-obsidian: #0B0E11;
-  --color-slate-surface: #11161C;
-  --color-slate-raised: #171D25;
-  --color-slate-border: #222B36;
-  --color-alabaster: #F2EFE9;
-  --color-limestone: #9CA6B4;
-  --color-ash: #697483;
-  --color-shield: #18A874;
-  --color-champagne: #D4AF6A;
-  --color-caution: #E5A032;
-  --color-sever: #E5484D;
+  html {
+    font-family: var(--font-sans);
+    background-color: #f5f3ee;
+    color: #141517;
+    scroll-behavior: smooth;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  body {
+    min-height: 100vh;
+    background-color: #f5f3ee;
+    background-image:
+      radial-gradient(60% 45% at 15% 0%, rgba(235, 224, 206, 0.72) 0%, rgba(245, 243, 238, 0) 70%),
+      radial-gradient(50% 40% at 88% 8%, rgba(212, 236, 226, 0.48) 0%, rgba(245, 243, 238, 0) 68%),
+      radial-gradient(45% 40% at 50% 100%, rgba(236, 230, 220, 0.55) 0%, rgba(245, 243, 238, 0) 70%);
+    background-attachment: fixed;
+    overflow-x: hidden;
+  }
+
+  .font-editorial {
+    font-family: var(--font-serif);
+    letter-spacing: -0.02em;
+  }
+
+  .font-arabic {
+    font-family: var(--font-arabic);
+  }
 }
 
-@layer base {
-  html {
-    background-color: #0B0E11;
-    color: #F2EFE9;
-    font-family: var(--font-sans);
-    color-scheme: dark;
-  }
+/* Exact layered neutral shadows from beautiful-shadows craft system */
+.shadow-ios-sm {
+  box-shadow:
+    0px 2px 3px -1px rgba(0, 0, 0, 0.08),
+    0px 1px 0px 0px rgba(25, 28, 33, 0.02),
+    0px 0px 0px 1px rgba(25, 28, 33, 0.07);
+}
 
-  * {
-    border-color: #222B36;
-  }
+.shadow-ios-md {
+  box-shadow:
+    0px 0px 0px 1px rgba(0, 0, 0, 0.055),
+    0px 1px 1px -0.5px rgba(0, 0, 0, 0.055),
+    0px 3px 3px -1.5px rgba(0, 0, 0, 0.055),
+    0px 6px 6px -3px rgba(0, 0, 0, 0.055),
+    0px 12px 12px -6px rgba(0, 0, 0, 0.055),
+    0px 24px 24px -12px rgba(0, 0, 0, 0.055);
+}
 
-  button:not(:disabled),
-  select:not(:disabled) {
-    cursor: pointer;
-  }
+.shadow-ios-lg {
+  box-shadow:
+    0 2.8px 2.2px rgba(0, 0, 0, 0.028),
+    0 6.7px 5.3px rgba(0, 0, 0, 0.04),
+    0 12.5px 10px rgba(0, 0, 0, 0.05),
+    0 22.3px 17.9px rgba(0, 0, 0, 0.06),
+    0 41.8px 33.4px rgba(0, 0, 0, 0.075),
+    0 80px 64px rgba(0, 0, 0, 0.1);
+}
 
-  :focus-visible {
-    outline: 2px solid #18A874;
-    outline-offset: 2px;
-  }
+/* Apple iOS 26 Liquid Glass Surfaces */
+.ios-glass {
+  background: rgba(255, 255, 255, 0.82);
+  backdrop-filter: blur(28px) saturate(180%);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+  box-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.92),
+    0px 0px 0px 1px rgba(20, 21, 23, 0.06),
+    0px 8px 24px -8px rgba(20, 21, 23, 0.08);
+}
+
+.ios-card {
+  background: rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  box-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.95),
+    0px 0px 0px 1px rgba(20, 21, 23, 0.055),
+    0px 3px 6px -2px rgba(20, 21, 23, 0.04),
+    0px 16px 32px -12px rgba(20, 21, 23, 0.07);
+}
+
+.ios-inset {
+  background: #f4f2ed;
+  box-shadow: inset 0 0 0 1px rgba(20, 21, 23, 0.055);
 }
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
 
-@keyframes veilReveal {
-  from {
-    opacity: 0;
-    transform: translateY(6px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
+/* 3D Apple Wallet Card Utilities */
+.perspective-1200 {
+  perspective: 1200px;
 }
 
-@keyframes severLock {
+.preserve-3d {
+  transform-style: preserve-3d;
+}
+
+.backface-hidden {
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.rotate-y-180 {
+  transform: rotateY(180deg);
+}
+
+/* Subtle metallic foil light sweep for Master Protection Deed */
+@keyframes foilSweep {
   0% {
-    opacity: 0.4;
-    border-color: #E5484D;
-  }
-  50% {
-    opacity: 1;
-    border-color: #FF6B70;
+    transform: translateX(-120%) skewX(-18deg);
   }
   100% {
-    opacity: 1;
-    border-color: #5C1F25;
+    transform: translateX(220%) skewX(-18deg);
   }
 }
 
-.animate-veil-reveal {
-  animation: veilReveal 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+.foil-sweep::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0) 0%,
+    rgba(255, 255, 255, 0.34) 50%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  pointer-events: none;
+  animation: foilSweep 3.8s cubic-bezier(0.22, 1, 0.36, 1) infinite;
 }
 
-.animate-sever-lock {
-  animation: severLock 380ms ease-out both;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .animate-veil-reveal,
-  .animate-sever-lock {
-    animation: none;
+/* Live acoustic bars for iOS Masked Call Sheet */
+@keyframes wavePulse {
+  0%, 100% {
+    transform: scaleY(0.28);
+  }
+  50% {
+    transform: scaleY(1);
   }
 }
 
-/* Subtle dark scrollbars */
+.wave-bar {
+  transform-origin: center;
+  animation: wavePulse 1.05s ease-in-out infinite;
+}
+
+/* Clean custom scrollbars */
 ::-webkit-scrollbar {
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
 }
 
 ::-webkit-scrollbar-track {
-  background: #0B0E11;
+  background: transparent;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #232C37;
-  border-radius: 4px;
+  background: rgba(20, 21, 23, 0.16);
+  border-radius: 999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #334050;
+  background: rgba(20, 21, 23, 0.28);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .foil-sweep::after,
+  .wave-bar {
+    animation: none !important;
+  }
 }

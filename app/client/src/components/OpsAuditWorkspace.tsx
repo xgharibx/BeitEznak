@@ -1,11 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
 import {
-  AlertTriangle,
-  Database,
   FileKey2,
   Lock,
   RefreshCw,
-  ShieldAlert,
   ShieldCheck,
   ShieldOff,
   X,
@@ -13,13 +11,14 @@ import {
 import { api } from '../api';
 import type {
   Broker,
+  BuyerProfile,
   ClientProtectionCertificate,
   ComplianceEventRecord,
   Market,
   OpsOverviewResponse,
 } from '../types';
 import { formatMoney, formatTimestamp } from '../utils/format';
-import { BrokerTierBadge } from './StatusBadges';
+import { BrokerTierBadge, IntentTierBadge } from './StatusBadges';
 
 interface OpsAuditWorkspaceProps {
   market: Market;
@@ -27,202 +26,224 @@ interface OpsAuditWorkspaceProps {
   onDataMutated?: () => void;
 }
 
+interface CipherPreview {
+  algorithm?: string;
+  ivPreview?: string;
+  tagPreview?: string;
+  ciphertextPreview?: string;
+}
+
+interface ParsedCoreDbSample {
+  dbFile: string;
+  piiColumnsPresent: boolean;
+  buyersTableColumns: string[];
+  sampleBuyers: BuyerProfile[];
+}
+
+interface ParsedVaultIdentity {
+  blindBuyerId: string;
+  phoneHashPrefix: string;
+  encryptedPhonePreview: CipherPreview;
+  ttlExpiresAt: string;
+  createdAt: string;
+}
+
+interface ParsedVaultRoute {
+  sessionId: string;
+  blindBuyerId: string;
+  brokerId: string;
+  proxyDid: string;
+  status: string;
+  ttlExpiresAt: string;
+  burnedAt: string | null;
+}
+
+interface ParsedVaultKyc {
+  certId: string;
+  sessionId: string;
+  blindBuyerId: string;
+  encryptedKycPreview: CipherPreview;
+  retentionYears: number;
+  statutoryRetentionUntil: string;
+  createdAt: string;
+}
+
+interface ParsedVaultDbSample {
+  dbFile: string;
+  encryptionAlgorithm: string;
+  plaintextExposed: boolean;
+  identities: ParsedVaultIdentity[];
+  activeProxyRoutes: ParsedVaultRoute[];
+  kycRecords: ParsedVaultKyc[];
+}
+
+const EASE_APPLE = [0.22, 1, 0.36, 1] as const;
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function formatCellValue(val: unknown): string {
-  if (val === null || val === undefined) return '—';
-  if (typeof val === 'boolean') return val ? 'true' : 'false';
-  if (typeof val === 'number') return val.toLocaleString('en-US');
-  if (typeof val === 'string') {
-    if (val.length > 44) return `${val.slice(0, 42)}…`;
-    return val;
-  }
-  if (isRecord(val) && typeof val.ciphertextPreview === 'string') {
-    const alg = typeof val.algorithm === 'string' ? val.algorithm : 'AES-256-GCM';
-    return `${alg} ${val.ciphertextPreview}`;
-  }
-  if (isRecord(val) && typeof val.start === 'string' && typeof val.end === 'string') {
-    return `${val.start}–${val.end}`;
-  }
-  try {
-    const s = JSON.stringify(val);
-    return s.length > 44 ? `${s.slice(0, 42)}…` : s;
-  } catch {
-    return String(val);
-  }
+function getInitials(name: string): string {
+  return name
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase() ?? '')
+    .join('');
 }
 
-function formatCellTooltip(val: unknown): string | undefined {
-  if (typeof val === 'string') return val;
-  if (isRecord(val) && typeof val.ciphertextPreview === 'string') {
-    const parts = [
-      typeof val.algorithm === 'string' ? `Alg: ${val.algorithm}` : null,
-      typeof val.ivPreview === 'string' ? `IV: ${val.ivPreview}` : null,
-      typeof val.tagPreview === 'string' ? `Tag: ${val.tagPreview}` : null,
-      `Cipher: ${val.ciphertextPreview}`,
-    ].filter(Boolean);
-    return parts.join(' | ');
+function parseCoreSample(raw: unknown): ParsedCoreDbSample {
+  if (!isRecord(raw)) {
+    return {
+      dbFile: 'core_zero_pii.db',
+      piiColumnsPresent: false,
+      buyersTableColumns: [],
+      sampleBuyers: [],
+    };
   }
-  return undefined;
+  const cols = Array.isArray(raw.buyersTableColumns)
+    ? raw.buyersTableColumns.filter((c): c is string => typeof c === 'string')
+    : [];
+  const buyers = Array.isArray(raw.sampleBuyers)
+    ? (raw.sampleBuyers.filter(isRecord) as unknown as BuyerProfile[])
+    : [];
+  return {
+    dbFile: typeof raw.dbFile === 'string' ? raw.dbFile : 'core_zero_pii.db',
+    piiColumnsPresent: Boolean(raw.piiColumnsPresent),
+    buyersTableColumns: cols,
+    sampleBuyers: buyers,
+  };
 }
 
-type SampleGroup =
-  | { kind: 'table'; title: string; rows: Record<string, unknown>[] }
-  | { kind: 'tags'; title: string; items: string[] };
-
-function normalizeTableGroups(sample: unknown, defaultLabel: string): SampleGroup[] {
-  if (!sample) return [];
-  if (Array.isArray(sample)) {
-    const rows = sample.filter(isRecord);
-    return rows.length > 0 ? [{ kind: 'table', title: defaultLabel, rows }] : [];
-  }
-  if (isRecord(sample)) {
-    const groups: SampleGroup[] = [];
-    for (const [key, val] of Object.entries(sample)) {
-      if (Array.isArray(val)) {
-        const stringItems = val.filter((item): item is string => typeof item === 'string');
-        if (stringItems.length > 0 && stringItems.length === val.length) {
-          groups.push({ kind: 'tags', title: key, items: stringItems });
-        } else {
-          const rows = val.filter(isRecord);
-          groups.push({ kind: 'table', title: key, rows });
-        }
-      } else if (isRecord(val)) {
-        groups.push({ kind: 'table', title: key, rows: [val] });
-      }
-    }
-    if (groups.length > 0) return groups;
-    return [{ kind: 'table', title: defaultLabel, rows: [sample] }];
-  }
-  return [];
+function parseCipherPreview(raw: unknown): CipherPreview {
+  if (!isRecord(raw)) return {};
+  return {
+    algorithm: typeof raw.algorithm === 'string' ? raw.algorithm : 'AES-256-GCM',
+    ivPreview: typeof raw.ivPreview === 'string' ? raw.ivPreview : undefined,
+    tagPreview: typeof raw.tagPreview === 'string' ? raw.tagPreview : undefined,
+    ciphertextPreview:
+      typeof raw.ciphertextPreview === 'string' ? raw.ciphertextPreview : undefined,
+  };
 }
 
-function DbSampleTable({
-  sample,
-  defaultLabel,
-  accent,
-}: {
-  sample: unknown;
-  defaultLabel: string;
-  accent: 'emerald' | 'gold';
-}) {
-  const groups = normalizeTableGroups(sample, defaultLabel);
-
-  if (groups.length === 0) {
-    return (
-      <div className="rounded-lg border border-[#1E2732] bg-[#0B0E12] p-4 text-xs text-[#7F8B9B]">
-        No sample rows returned yet.
-      </div>
-    );
+function parseVaultSample(raw: unknown): ParsedVaultDbSample {
+  if (!isRecord(raw)) {
+    return {
+      dbFile: 'privacy_vault_encrypted.db',
+      encryptionAlgorithm: 'AES-256-GCM',
+      plaintextExposed: false,
+      identities: [],
+      activeProxyRoutes: [],
+      kycRecords: [],
+    };
   }
 
+  const identities: ParsedVaultIdentity[] = Array.isArray(raw.identities)
+    ? raw.identities.filter(isRecord).map((row) => ({
+        blindBuyerId: String(row.blindBuyerId ?? '—'),
+        phoneHashPrefix: String(row.phoneHashPrefix ?? '—'),
+        encryptedPhonePreview: parseCipherPreview(row.encryptedPhonePreview),
+        ttlExpiresAt: String(row.ttlExpiresAt ?? ''),
+        createdAt: String(row.createdAt ?? ''),
+      }))
+    : [];
+
+  const activeProxyRoutes: ParsedVaultRoute[] = Array.isArray(raw.activeProxyRoutes)
+    ? raw.activeProxyRoutes.filter(isRecord).map((row) => ({
+        sessionId: String(row.sessionId ?? '—'),
+        blindBuyerId: String(row.blindBuyerId ?? '—'),
+        brokerId: String(row.brokerId ?? '—'),
+        proxyDid: String(row.proxyDid ?? '—'),
+        status: String(row.status ?? 'active'),
+        ttlExpiresAt: String(row.ttlExpiresAt ?? ''),
+        burnedAt: typeof row.burnedAt === 'string' ? row.burnedAt : null,
+      }))
+    : [];
+
+  const kycRecords: ParsedVaultKyc[] = Array.isArray(raw.kycRecords)
+    ? raw.kycRecords.filter(isRecord).map((row) => ({
+        certId: String(row.certId ?? '—'),
+        sessionId: String(row.sessionId ?? '—'),
+        blindBuyerId: String(row.blindBuyerId ?? '—'),
+        encryptedKycPreview: parseCipherPreview(row.encryptedKycPreview),
+        retentionYears: typeof row.retentionYears === 'number' ? row.retentionYears : 5,
+        statutoryRetentionUntil: String(row.statutoryRetentionUntil ?? ''),
+        createdAt: String(row.createdAt ?? ''),
+      }))
+    : [];
+
+  return {
+    dbFile: typeof raw.dbFile === 'string' ? raw.dbFile : 'privacy_vault_encrypted.db',
+    encryptionAlgorithm:
+      typeof raw.encryptionAlgorithm === 'string' ? raw.encryptionAlgorithm : 'AES-256-GCM',
+    plaintextExposed: Boolean(raw.plaintextExposed),
+    identities,
+    activeProxyRoutes,
+    kycRecords,
+  };
+}
+
+function formatEventTitle(rawType: string): string {
+  const map: Record<string, string> = {
+    anti_leakage_redaction: 'Anti-Leakage Redaction',
+    bait_price_flag: 'Bait Price Flagged',
+    bait_viewing_strike: 'Viewing Price Mismatch',
+    bridge_burned: 'Bridge Severed',
+    spam_call_blocked: 'Spam Call Blocked',
+    quiet_hours_blocked: 'Quiet Hours Enforced',
+    manual_suspension_toggle: 'Advisor Governance Action',
+    auto_suspension: 'Auto-Suspension Triggered',
+    smart_reveal: 'Smart Reveal Deal Lock',
+  };
+  if (map[rawType]) return map[rawType];
+  return rawType
+    .replace(/_/g, ' ')
+    .replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+function readMetricNumber(
+  metrics: Record<string, number | string | boolean> | undefined,
+  keys: string[],
+): string {
+  if (!metrics) return '—';
+  for (const key of keys) {
+    const val = metrics[key];
+    if (typeof val === 'number') return val.toLocaleString('en-US');
+    if (typeof val === 'string' && val.trim() !== '') return val;
+  }
+  return '0';
+}
+
+function CipherEnvelopeRow({ preview }: { preview: CipherPreview }) {
   return (
-    <div className="space-y-4">
-      {groups.map((group) => {
-        if (group.kind === 'tags') {
-          return (
-            <div key={group.title} className="overflow-hidden rounded-lg border border-[#1F2833] bg-[#0B0E12]">
-              <div className="flex items-center justify-between border-b border-[#1D2530] bg-[#10151B] px-3 py-2">
-                <span className="font-mono text-xs font-medium text-[#D5DDE8]">{group.title}</span>
-                <span className="font-mono text-[11px] text-[#7F8B9B]">
-                  {group.items.length} columns
-                </span>
-              </div>
-              <div className="flex flex-wrap gap-1.5 p-3">
-                {group.items.map((col) => (
-                  <span
-                    key={col}
-                    className={`rounded border px-2 py-0.5 font-mono text-[11px] ${
-                      accent === 'emerald'
-                        ? 'border-[#1B4A3B] bg-[#0D261F]/70 text-[#7BE3BC]'
-                        : 'border-[#4D3D20] bg-[#261F12]/70 text-[#E5C687]'
-                    }`}
-                  >
-                    {col}
-                  </span>
-                ))}
-              </div>
-            </div>
-          );
-        }
-
-        const columns = Array.from(
-          new Set(group.rows.flatMap((row) => Object.keys(row))),
-        ).slice(0, 6);
-
-        return (
-          <div key={group.title} className="overflow-hidden rounded-lg border border-[#1F2833] bg-[#0B0E12]">
-            <div className="flex items-center justify-between border-b border-[#1D2530] bg-[#10151B] px-3 py-2">
-              <span className="font-mono text-xs font-medium text-[#D5DDE8]">{group.title}</span>
-              <span className="font-mono text-[11px] text-[#7F8B9B]">
-                {group.rows.length} {group.rows.length === 1 ? 'row' : 'rows'}
-              </span>
-            </div>
-
-            {group.rows.length === 0 ? (
-              <div className="p-3 text-xs text-[#738090]">Empty table</div>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left font-mono text-[11px]">
-                  <thead>
-                    <tr className="border-b border-[#1A222C] text-[#7F8B9B]">
-                      {columns.map((col) => (
-                        <th key={col} className="whitespace-nowrap px-3 py-2 font-medium">
-                          {col}
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#171E27]">
-                    {group.rows.map((row, idx) => (
-                      <tr key={idx} className="hover:bg-white/[0.02]">
-                        {columns.map((col) => {
-                          const raw = row[col];
-                          const isCipher =
-                            col.toLowerCase().includes('cipher') ||
-                            col.toLowerCase().includes('encrypted') ||
-                            col.toLowerCase().includes('hash') ||
-                            col.toLowerCase().includes('iv');
-                          return (
-                            <td
-                              key={col}
-                              className={`max-w-[260px] truncate whitespace-nowrap px-3 py-2 ${
-                                isCipher
-                                  ? accent === 'gold'
-                                    ? 'text-[#E5C687]'
-                                    : 'text-[#7BE3BC]'
-                                  : 'text-[#D6DCE5]'
-                              }`}
-                              title={formatCellTooltip(raw)}
-                            >
-                              {formatCellValue(raw)}
-                            </td>
-                          );
-                        })}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
-        );
-      })}
+    <div className="mt-2.5 grid grid-cols-1 gap-1.5 sm:grid-cols-3">
+      <div className="rounded-xl bg-black/30 px-2.5 py-1.5 ring-1 ring-inset ring-white/[0.08]">
+        <div className="text-[10px] font-medium text-[#B8B1A3]">IV</div>
+        <div className="mt-0.5 truncate font-mono text-[11px] text-[#F4D996]">
+          {preview.ivPreview ?? 'sealed'}
+        </div>
+      </div>
+      <div className="rounded-xl bg-black/30 px-2.5 py-1.5 ring-1 ring-inset ring-white/[0.08]">
+        <div className="text-[10px] font-medium text-[#B8B1A3]">Auth Tag</div>
+        <div className="mt-0.5 truncate font-mono text-[11px] text-[#F4D996]">
+          {preview.tagPreview ?? 'verified'}
+        </div>
+      </div>
+      <div className="rounded-xl bg-black/30 px-2.5 py-1.5 ring-1 ring-inset ring-white/[0.08]">
+        <div className="text-[10px] font-medium text-[#B8B1A3]">Ciphertext</div>
+        <div className="mt-0.5 truncate font-mono text-[11px] text-[#E6E2D8]">
+          {preview.ciphertextPreview ?? 'encrypted'}
+        </div>
+      </div>
     </div>
   );
 }
 
-function formatMetricLabel(key: string): string {
-  return key
-    .replace(/([A-Z])/g, ' $1')
-    .replace(/_/g, ' ')
-    .replace(/^\w/, (c) => c.toUpperCase())
-    .trim();
-}
-
-export function OpsAuditWorkspace({ market, refreshSignal = 0, onDataMutated }: OpsAuditWorkspaceProps) {
+export function OpsAuditWorkspace({
+  market,
+  refreshSignal = 0,
+  onDataMutated,
+}: OpsAuditWorkspaceProps) {
   const [overview, setOverview] = useState<OpsOverviewResponse | null>(null);
   const [brokers, setBrokers] = useState<Broker[]>([]);
   const [loading, setLoading] = useState(false);
@@ -234,14 +255,11 @@ export function OpsAuditWorkspace({ market, refreshSignal = 0, onDataMutated }: 
     setLoading(true);
     setError(null);
     try {
-      const [opsRes, brokersRes] = await Promise.all([
-        api.getOpsOverview(),
-        api.getBrokers(),
-      ]);
+      const [opsRes, brokersRes] = await Promise.all([api.getOpsOverview(), api.getBrokers()]);
       setOverview(opsRes);
       setBrokers(brokersRes.brokers ?? []);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load Ops audit overview');
+      setError(err instanceof Error ? err.message : 'Unable to load security inspection overview.');
     } finally {
       setLoading(false);
     }
@@ -259,232 +277,513 @@ export function OpsAuditWorkspace({ market, refreshSignal = 0, onDataMutated }: 
         suspended: nextSuspended,
         reason: nextSuspended
           ? 'Manual Ops compliance freeze pending audit review'
-          : 'Ops compliance review cleared — broker restored to merit feed',
+          : 'Ops compliance review cleared — advisor restored to merit feed',
       });
       setBanner(
         nextSuspended
-          ? `Suspended ${broker.name} (${broker.agencyName}). Broker is blocked from viewing demand briefs and submitting proposals.`
-          : `Restored ${broker.name} (${broker.agencyName}) to the active broker pool.`,
+          ? `Suspended ${broker.name} (${broker.agencyName}). Feed access and offer privileges revoked immediately.`
+          : `Restored ${broker.name} (${broker.agencyName}) to the active advisor pool.`,
       );
       await loadOpsData();
       onDataMutated?.();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to update broker suspension');
+      setError(err instanceof Error ? err.message : 'Failed to update advisor status.');
     } finally {
       setTogglingBrokerId(null);
     }
   };
 
-  const metricEntries = overview?.metrics ? Object.entries(overview.metrics) : [];
+  const coreSample = parseCoreSample(overview?.coreDbSample);
+  const vaultSample = parseVaultSample(overview?.vaultDbSample);
   const complianceEvents: ComplianceEventRecord[] = overview?.complianceEvents ?? [];
   const certificates: ClientProtectionCertificate[] = overview?.certificates ?? [];
 
+  const summaryMetrics = [
+    {
+      key: 'buyers',
+      label: 'Buyers Protected',
+      value: readMetricNumber(overview?.metrics, ['buyersCount', 'totalBuyers']),
+      bar: 'bg-[#141517]',
+    },
+    {
+      key: 'burned',
+      label: 'Bridges Severed',
+      value: readMetricNumber(overview?.metrics, ['burnedSessions']),
+      bar: 'bg-[#D92D20]',
+    },
+    {
+      key: 'revealed',
+      label: 'Deals Revealed',
+      value: readMetricNumber(overview?.metrics, ['revealedDeals']),
+      bar: 'bg-[#B68938]',
+    },
+    {
+      key: 'spam',
+      label: 'Spam Calls Blocked',
+      value: readMetricNumber(overview?.metrics, ['spamCallsBlocked']),
+      bar: 'bg-[#0E8A5F]',
+    },
+    {
+      key: 'redactions',
+      label: 'Leaks Redacted',
+      value: readMetricNumber(overview?.metrics, ['antiLeakageRedactions']),
+      bar: 'bg-[#B68938]',
+    },
+    {
+      key: 'kyc',
+      label: 'Vault KYC Records',
+      value: readMetricNumber(overview?.metrics, ['vaultKycRecordsCount']),
+      bar: 'bg-[#0E8A5F]',
+    },
+  ];
+
+  const burnedCountNum = Number(overview?.metrics?.burnedSessions ?? 0);
+
   return (
-    <div className="space-y-6">
-      {/* Header Row */}
-      <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-[#222B36] bg-[#11161C] p-5">
-        <div>
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h2 className="text-lg font-semibold text-[#F2EFE9]">
-              Internal Ops & Split-Brain Security Audit Console
-            </h2>
-            {overview?.splitBrainVerified && (
-              <span className="inline-flex items-center gap-1.5 rounded border border-[#1B4A3B] bg-[#0D261F] px-2.5 py-0.5 text-xs font-medium text-[#53D8A8]">
-                <ShieldCheck className="h-3.5 w-3.5 text-[#18A874]" />
-                Split-Brain Verified
-              </span>
-            )}
+    <motion.div
+      initial={{ opacity: 0, y: 10 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.35, ease: EASE_APPLE }}
+      className="space-y-6 sm:space-y-7"
+    >
+      {/* Swiss-Apple Inspector Header */}
+      <section className="ios-card rounded-[28px] p-6 sm:p-7">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="max-w-2xl">
+            <div className="flex flex-wrap items-center gap-3">
+              <h1 className="font-editorial text-2xl font-medium tracking-tight text-[#141517] sm:text-[32px]">
+                Security &amp; Privacy Vault Inspector
+              </h1>
+              {overview?.splitBrainVerified && (
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-[#0E8A5F]/10 px-3 py-1 text-xs font-semibold text-[#0B6E4B] ring-1 ring-inset ring-[#0E8A5F]/25">
+                  <ShieldCheck className="h-3.5 w-3.5 text-[#0E8A5F]" />
+                  Split-Brain Verified
+                </span>
+              )}
+            </div>
+            <p className="mt-2 text-sm leading-relaxed text-[#686C74]">
+              Live cryptographic verification comparing isolated Zero-PII brokerage records against
+              AES-256-GCM encrypted client vault envelopes.
+            </p>
           </div>
-          <p className="mt-1 text-xs text-[#9CA6B4]">
-            Live cryptographic verification comparing isolated Zero-PII Core tables against AES-256-GCM Privacy Vault records.
-          </p>
-        </div>
 
-        <button
-          type="button"
-          onClick={() => void loadOpsData()}
-          disabled={loading}
-          className="inline-flex items-center gap-2 rounded-lg border border-[#283442] bg-[#171D25] px-3.5 py-2 text-xs font-semibold text-[#F2EFE9] transition-colors hover:bg-[#1E2631] disabled:opacity-50"
-        >
-          <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-          Refresh Live Audit
-        </button>
-      </div>
-
-      {banner && (
-        <div className="flex items-center justify-between gap-3 rounded-lg border border-[#1B4A3B] bg-[#0D261F]/80 px-4 py-3 text-xs text-[#BCECD9] animate-veil-reveal">
-          <span>{banner}</span>
-          <button
+          <motion.button
             type="button"
-            onClick={() => setBanner(null)}
-            className="rounded p-0.5 text-current/70 hover:text-current"
-            aria-label="Dismiss message"
+            whileTap={{ scale: 0.97 }}
+            onClick={() => void loadOpsData()}
+            disabled={loading}
+            className="inline-flex items-center gap-2 rounded-full bg-[#141517] px-4 py-2.5 text-xs font-semibold text-white shadow-ios-sm transition-colors hover:bg-[#25272C] disabled:opacity-50"
           >
-            <X className="h-4 w-4" />
-          </button>
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+            {loading ? 'Inspecting...' : 'Refresh Audit'}
+          </motion.button>
         </div>
-      )}
+      </section>
+
+      {/* Banners & Errors */}
+      <AnimatePresence>
+        {banner && (
+          <motion.div
+            initial={{ opacity: 0, y: -8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            role="status"
+            className="flex items-center justify-between gap-3 rounded-2xl bg-[#ECFDF5] px-4 py-3 text-sm text-[#0B6E4B] ring-1 ring-inset ring-[#0E8A5F]/20"
+          >
+            <span>{banner}</span>
+            <button
+              type="button"
+              onClick={() => setBanner(null)}
+              aria-label="Dismiss notification"
+              className="rounded-full p-1 text-current/70 hover:bg-black/[0.05] hover:text-current"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {error && (
-        <div className="rounded-lg border border-[#5C1F25] bg-[#2B1215] px-4 py-3 text-sm text-[#F7B0B3]">
+        <div
+          role="alert"
+          className="rounded-2xl bg-[#FEF2F2] px-4 py-3 text-sm text-[#991B1B] ring-1 ring-inset ring-[#D92D20]/20"
+        >
           {error}
         </div>
       )}
 
-      {/* Telemetry Metrics Bar */}
-      {metricEntries.length > 0 && (
-        <section className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-          {[
-            'totalBuyers',
-            'activeMaskedSessions',
-            'burnedSessions',
-            'revealedDeals',
-            'spamCallsBlocked',
-            'antiLeakageRedactions',
-          ]
-            .filter((k) => overview?.metrics && k in overview.metrics)
-            .map((key) => {
-              const val = overview!.metrics[key];
-              return (
-                <div
-                  key={key}
-                  className="rounded-xl border border-[#222B36] bg-[#11161C] p-4"
-                >
-                  <div className="text-[11px] text-[#8A95A5]">{formatMetricLabel(key)}</div>
-                  <div className="mt-1.5 font-mono text-xl font-semibold tabular-nums text-[#F2EFE9]">
-                    {typeof val === 'boolean' ? (val ? 'YES' : 'NO') : typeof val === 'number' ? val.toLocaleString('en-US') : String(val)}
-                  </div>
-                </div>
-              );
-            })}
-        </section>
-      )}
-
-      {/* LIVE SPLIT-BRAIN PROOF SPLIT-VIEW */}
-      <section className="grid grid-cols-1 gap-5 xl:grid-cols-2">
-        {/* Core Zero-PII DB */}
-        <div className="rounded-xl border border-[#1B4A3B] bg-[#101716] p-5">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="flex items-center gap-2.5">
-              <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#1B4A3B] bg-[#0D261F]">
-                <Database className="h-4 w-4 text-[#18A874]" />
-              </div>
-              <div>
-                <h3 className="font-mono text-sm font-semibold text-[#F2EFE9]">core_zero_pii.db</h3>
-                <p className="text-xs text-[#8BBAA8]">
-                  Strictly blind aliases, intent scores, demand briefs — zero phone numbers or legal names.
-                </p>
-              </div>
+      {/* 6 Crisp Summary Metric Cards */}
+      <section
+        aria-label="Live audit summary counters"
+        className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 lg:grid-cols-6"
+      >
+        {summaryMetrics.map((item, idx) => (
+          <motion.article
+            key={item.key}
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.34, delay: idx * 0.04, ease: EASE_APPLE }}
+            className="ios-card rounded-[22px] p-4 sm:p-5"
+          >
+            <div className="flex items-center gap-2">
+              <span className={`h-[3px] w-4 rounded-full ${item.bar}`} aria-hidden="true" />
+              <span className="truncate text-xs font-medium text-[#686C74]">{item.label}</span>
             </div>
-            <span className="rounded border border-[#1B4A3B] bg-[#0D261F] px-2 py-0.5 font-mono text-[11px] text-[#53D8A8]">
-              0 PII Columns
-            </span>
-          </div>
-
-          <div className="mt-4">
-            <DbSampleTable
-              sample={overview?.coreDbSample}
-              defaultLabel="core_buyers_and_briefs"
-              accent="emerald"
-            />
-          </div>
-        </div>
-
-        {/* Encrypted Privacy Vault DB */}
-        <div className="rounded-xl border border-[#4D3D20] bg-[#15130F] p-5">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="flex items-center gap-2.5">
-              <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#4D3D20] bg-[#261F12]">
-                <Lock className="h-4 w-4 text-[#D4AF6A]" />
-              </div>
-              <div>
-                <h3 className="font-mono text-sm font-semibold text-[#F2EFE9]">
-                  privacy_vault_encrypted.db
-                </h3>
-                <p className="text-xs text-[#C2B08B]">
-                  AES-256-GCM ciphertext blobs, ephemeral proxy_routes & strict TTL timestamps.
-                </p>
-              </div>
+            <div className="mt-3 text-2xl font-semibold tracking-tight tabular-nums text-[#141517] sm:text-3xl">
+              {item.value}
             </div>
-            <span className="rounded border border-[#4D3D20] bg-[#261F12] px-2 py-0.5 font-mono text-[11px] text-[#E5C687]">
-              AES-256-GCM
-            </span>
-          </div>
-
-          <div className="mt-4">
-            <DbSampleTable
-              sample={overview?.vaultDbSample}
-              defaultLabel="vault_ciphertext_and_routes"
-              accent="gold"
-            />
-          </div>
-        </div>
+          </motion.article>
+        ))}
       </section>
 
-      {/* ANTI-LEAKAGE COMPLIANCE RADAR + BROKER SUSPENSION CONTROL */}
-      <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">
-        {/* Compliance Event Stream */}
-        <section className="rounded-xl border border-[#222B36] bg-[#11161C] p-5 xl:col-span-6">
-          <div className="flex items-center justify-between gap-2">
-            <div>
-              <h3 className="text-base font-semibold text-[#F2EFE9]">Anti-Leakage Compliance Radar</h3>
-              <p className="mt-0.5 text-xs text-[#8A95A5]">
-                Live audit feed of redacted contact poaching, bait-price detections, and burned bridges.
-              </p>
+      {/* Visual Split-Brain Proof Side-by-Side (Two Luminous Cards) */}
+      <section className="grid grid-cols-1 gap-6 xl:grid-cols-2">
+        {/* LEFT: Core Zero-PII Ledger (Alabaster / White Card + Green Shield) */}
+        <article className="ios-card flex flex-col rounded-[28px] p-6">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[#0E8A5F]/10 text-[#0E8A5F] ring-1 ring-inset ring-[#0E8A5F]/20">
+                <ShieldCheck className="h-5 w-5" />
+              </div>
+              <div>
+                <h2 className="font-editorial text-xl font-medium text-[#141517]">
+                  Core Zero-PII Ledger
+                </h2>
+                <p className="mt-0.5 text-xs text-[#686C74]">
+                  {coreSample.dbFile} — pseudonymous aliases &amp; intent scores only
+                </p>
+              </div>
             </div>
-            <span className="font-mono text-xs text-[#9CA6B4]">{complianceEvents.length} events</span>
+            <span className="inline-flex items-center rounded-full bg-[#0E8A5F]/10 px-3 py-1 text-xs font-semibold text-[#0B6E4B] ring-1 ring-inset ring-[#0E8A5F]/20">
+              {coreSample.piiColumnsPresent ? 'PII Alert' : '0 PII Columns'}
+            </span>
           </div>
 
-          <div className="mt-4 max-h-96 space-y-2.5 overflow-y-auto pr-1">
+          {/* Buyers Schema Column Pills */}
+          <div className="ios-inset mt-5 rounded-[20px] p-4">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-[#141517]">
+                Buyers Table Schema Inspection
+              </span>
+              <span className="text-[11px] font-medium tabular-nums text-[#686C74]">
+                {coreSample.buyersTableColumns.length} columns
+              </span>
+            </div>
+
+            {coreSample.buyersTableColumns.length === 0 ? (
+              <p className="mt-2.5 text-xs text-[#686C74]">Loading schema columns...</p>
+            ) : (
+              <div className="mt-3 flex flex-wrap gap-1.5">
+                {coreSample.buyersTableColumns.map((col) => (
+                  <span
+                    key={col}
+                    className="rounded-full bg-white px-2.5 py-1 font-mono text-[11px] font-medium text-[#141517] shadow-ios-sm"
+                  >
+                    {col}
+                  </span>
+                ))}
+              </div>
+            )}
+
+            <p className="mt-3 text-xs text-[#0B6E4B]">
+              Verified structurally: zero phone, email, national ID, or legal name columns exist in
+              this operational database.
+            </p>
+          </div>
+
+          {/* Recent Pseudonymous Buyer Rows */}
+          <div className="mt-5 flex-1">
+            <div className="flex items-center justify-between px-1">
+              <h3 className="text-xs font-semibold text-[#4E525A]">
+                Recent Pseudonymous Buyer Rows
+              </h3>
+              <span className="text-[11px] tabular-nums text-[#686C74]">
+                {coreSample.sampleBuyers.length} sampled
+              </span>
+            </div>
+
+            <div className="mt-2.5 divide-y divide-black/[0.05] overflow-hidden rounded-[20px] bg-[#FAF9F6] ring-1 ring-inset ring-black/[0.05]">
+              {coreSample.sampleBuyers.length === 0 ? (
+                <div className="p-6 text-center text-xs text-[#686C74]">
+                  No buyer records sampled yet.
+                </div>
+              ) : (
+                coreSample.sampleBuyers.map((buyer) => (
+                  <div
+                    key={buyer.blindBuyerId}
+                    className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-xs"
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <span className="font-semibold tabular-nums text-[#141517]">
+                        {buyer.blindBuyerId}
+                      </span>
+                      <IntentTierBadge tier={buyer.intentTier} />
+                      <span className="rounded-full bg-white px-2 py-0.5 text-[11px] capitalize text-[#686C74] ring-1 ring-black/[0.05]">
+                        {buyer.market}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-4 tabular-nums text-[#4E525A]">
+                      <span>Trust {buyer.trustScore}/100</span>
+                      {buyer.quietHours && (
+                        <span className="text-[#686C74]">
+                          Quiet {buyer.quietHours.start}–{buyer.quietHours.end}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </article>
+
+        {/* RIGHT: Encrypted Privacy Vault (Contrast Obsidian-Glass Card + Gold Lock) */}
+        <article className="flex flex-col rounded-[28px] bg-gradient-to-br from-[#191B1F] via-[#131518] to-[#201B13] p-6 text-[#F9F6F0] shadow-ios-lg ring-1 ring-inset ring-[#DFBA69]/30">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[#DFBA69]/15 text-[#DFBA69] ring-1 ring-inset ring-[#DFBA69]/30">
+                <Lock className="h-5 w-5" />
+              </div>
+              <div>
+                <h2 className="font-editorial text-xl font-medium text-[#FAF8F4]">
+                  Encrypted Privacy Vault
+                </h2>
+                <p className="mt-0.5 text-xs text-[#B8B1A3]">
+                  {vaultSample.dbFile} — isolated envelope encryption
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <span className="inline-flex items-center rounded-full bg-[#DFBA69]/15 px-3 py-1 text-xs font-semibold text-[#F4D996] ring-1 ring-inset ring-[#DFBA69]/30">
+                {vaultSample.encryptionAlgorithm}
+              </span>
+            </div>
+          </div>
+
+          {/* Encrypted Identity Ciphertexts */}
+          <div className="mt-5">
+            <div className="flex items-center justify-between px-1">
+              <h3 className="text-xs font-semibold text-[#E8E2D5]">
+                Encrypted Client Identity Envelopes
+              </h3>
+              <span className="text-[11px] tabular-nums text-[#A69F92]">
+                {vaultSample.plaintextExposed ? 'Check Required' : 'Zero Plaintext Exposed'}
+              </span>
+            </div>
+
+            <div className="mt-2.5 space-y-2.5">
+              {vaultSample.identities.length === 0 ? (
+                <div className="rounded-[20px] bg-white/[0.04] p-4 text-center text-xs text-[#A69F92] ring-1 ring-inset ring-white/10">
+                  No encrypted vault identities returned yet.
+                </div>
+              ) : (
+                vaultSample.identities.slice(0, 3).map((identity) => (
+                  <div
+                    key={identity.blindBuyerId}
+                    className="rounded-[20px] bg-white/[0.05] p-3.5 ring-1 ring-inset ring-white/10"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <div className="flex items-center gap-2">
+                        <span className="font-semibold tabular-nums text-white">
+                          {identity.blindBuyerId}
+                        </span>
+                        <span className="rounded-full bg-white/[0.08] px-2 py-0.5 font-mono text-[10px] text-[#C8C2B6]">
+                          SHA-256 {identity.phoneHashPrefix}
+                        </span>
+                      </div>
+                      <span className="text-[11px] tabular-nums text-[#A69F92]">
+                        TTL {formatTimestamp(identity.ttlExpiresAt)}
+                      </span>
+                    </div>
+                    <CipherEnvelopeRow preview={identity.encryptedPhonePreview} />
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+
+          {/* Active vs. Burned Proxy Routes */}
+          <div className="mt-5">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+              <h3 className="text-xs font-semibold text-[#E8E2D5]">
+                Proxy Switchboard Routes
+              </h3>
+              <div className="flex items-center gap-2 text-[11px] font-semibold tabular-nums">
+                <span className="rounded-full bg-[#34D399]/15 px-2.5 py-0.5 text-[#6EE7B7]">
+                  {vaultSample.activeProxyRoutes.length} Active
+                </span>
+                <span className="rounded-full bg-[#F87171]/15 px-2.5 py-0.5 text-[#FCA5A5]">
+                  {burnedCountNum} Burned &amp; Purged
+                </span>
+              </div>
+            </div>
+
+            <div className="mt-2.5 space-y-2">
+              {vaultSample.activeProxyRoutes.length === 0 ? (
+                <div className="rounded-[18px] bg-white/[0.04] px-4 py-3 text-xs text-[#A69F92] ring-1 ring-inset ring-white/10">
+                  No active proxy routes currently open. Burned routes are permanently deleted from
+                  this vault table so redials return HTTP 410.
+                </div>
+              ) : (
+                vaultSample.activeProxyRoutes.slice(0, 4).map((route) => (
+                  <div
+                    key={route.sessionId}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-[16px] bg-white/[0.05] px-3.5 py-2.5 text-xs ring-1 ring-inset ring-white/10"
+                  >
+                    <div className="flex items-center gap-2">
+                      <span className="h-1.5 w-1.5 rounded-full bg-[#34D399]" />
+                      <span className="font-semibold tabular-nums text-white">
+                        {route.proxyDid}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2 text-[11px] tabular-nums text-[#C8C2B6]">
+                      <span>{route.blindBuyerId}</span>
+                      <span className="text-white/30">↔</span>
+                      <span>{route.brokerId}</span>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+
+          {/* Deal-Lock Statutory KYC Retention Records */}
+          <div className="mt-5">
+            <div className="flex items-center justify-between px-1">
+              <h3 className="text-xs font-semibold text-[#E8E2D5]">
+                Deal-Lock Statutory KYC Records
+              </h3>
+              <span className="text-[11px] tabular-nums text-[#F4D996]">
+                {vaultSample.kycRecords.length} sealed
+              </span>
+            </div>
+
+            <div className="mt-2.5 space-y-2.5">
+              {vaultSample.kycRecords.length === 0 ? (
+                <div className="rounded-[18px] bg-white/[0.04] px-4 py-3 text-xs leading-relaxed text-[#A69F92] ring-1 ring-inset ring-white/10">
+                  No Deal-Lock KYC envelopes sealed yet. Trigger Smart Reveal in the Buyer workspace
+                  to encrypt legal IDs under 5-year statutory retention.
+                </div>
+              ) : (
+                vaultSample.kycRecords.slice(0, 3).map((rec) => (
+                  <div
+                    key={rec.certId}
+                    className="rounded-[20px] bg-white/[0.05] p-3.5 ring-1 ring-inset ring-[#DFBA69]/25"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <div className="flex items-center gap-2">
+                        <span className="font-semibold tabular-nums text-[#F4D996]">
+                          {rec.certId}
+                        </span>
+                        <span className="text-white/75">{rec.blindBuyerId}</span>
+                      </div>
+                      <span className="text-[11px] tabular-nums text-[#A69F92]">
+                        {rec.retentionYears}yr retention
+                      </span>
+                    </div>
+                    <CipherEnvelopeRow preview={rec.encryptedKycPreview} />
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </article>
+      </section>
+
+      {/* Compliance Radar & Advisor Enforcement */}
+      <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
+        {/* Compliance Radar */}
+        <section className="ios-card rounded-[26px] p-5 sm:p-6 xl:col-span-6">
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <h2 className="font-editorial text-2xl font-medium tracking-tight text-[#141517]">
+                Compliance Radar
+              </h2>
+              <p className="mt-0.5 text-xs text-[#686C74]">
+                Chronological feed of contact redactions, bait-price alerts, and severed bridges.
+              </p>
+            </div>
+            <span className="rounded-full bg-[#F4F2ED] px-3 py-1 text-xs font-semibold tabular-nums text-[#4E525A]">
+              {complianceEvents.length} events
+            </span>
+          </div>
+
+          <div className="mt-4 max-h-[430px] space-y-2.5 overflow-y-auto pr-1">
             {complianceEvents.length === 0 ? (
-              <div className="rounded-lg border border-[#1E2732] bg-[#0D1116] p-6 text-center text-xs text-[#7F8B9B]">
-                No compliance incidents logged yet. Try testing a WhatsApp leak or bait price in the Broker Console.
+              <div className="ios-inset rounded-2xl p-8 text-center text-xs leading-relaxed text-[#686C74]">
+                No compliance incidents recorded yet. Test an Arabic WhatsApp leak or a bait-price
+                quote in the Advisor Studio to watch this feed update live.
               </div>
             ) : (
               complianceEvents.map((ev, idx) => {
-                const evType = String(ev.type ?? ev.eventType ?? 'compliance_event');
+                const rawType = String(ev.type ?? ev.eventType ?? 'compliance_event');
                 const sev = String(ev.severity ?? 'medium').toLowerCase();
                 const isHigh =
                   sev === 'high' ||
                   sev === 'critical' ||
-                  evType.toLowerCase().includes('burn') ||
-                  evType.toLowerCase().includes('bait') ||
-                  evType.toLowerCase().includes('suspend');
+                  rawType.includes('burn') ||
+                  rawType.includes('bait') ||
+                  rawType.includes('suspend');
+                const isLow = sev === 'low';
+
+                const sevStyle = isHigh
+                  ? 'bg-[#D92D20]/10 text-[#B42318] ring-[#D92D20]/20'
+                  : isLow
+                    ? 'bg-[#0E8A5F]/10 text-[#0B6E4B] ring-[#0E8A5F]/20'
+                    : 'bg-[#B68938]/12 text-[#8A631D] ring-[#B68938]/25';
 
                 return (
                   <div
                     key={String(ev.id ?? idx)}
-                    className={`rounded-lg border p-3.5 text-xs ${
-                      isHigh
-                        ? 'border-[#5C1F25] bg-[#1C1113]'
-                        : 'border-[#4D3A19] bg-[#1A160E]'
-                    }`}
+                    className="rounded-2xl bg-[#FAF9F6] p-4 ring-1 ring-inset ring-black/[0.05]"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span
-                        className={`inline-flex items-center gap-1.5 font-mono font-semibold ${
-                          isHigh ? 'text-[#FF9296]' : 'text-[#F2CE8A]'
-                        }`}
-                      >
-                        {isHigh ? (
-                          <AlertTriangle className="h-3.5 w-3.5 text-[#E5484D]" />
-                        ) : (
-                          <ShieldAlert className="h-3.5 w-3.5 text-[#E5A032]" />
-                        )}
-                        {evType}
-                      </span>
-                      <span className="font-mono text-[11px] text-[#8A95A5]">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-semibold text-[#141517]">
+                          {formatEventTitle(rawType)}
+                        </span>
+                        <span
+                          className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold capitalize ring-1 ring-inset ${sevStyle}`}
+                        >
+                          {sev}
+                        </span>
+                      </div>
+                      <span className="text-[11px] tabular-nums text-[#686C74]">
                         {formatTimestamp((ev.createdAt ?? ev.timestamp) as string | undefined)}
                       </span>
                     </div>
-                    <p className="mt-1.5 leading-relaxed text-[#DCE2EA]">
-                      {String(ev.summary ?? ev.details ?? ev.reason ?? ev.description ?? 'Policy violation recorded')}
+
+                    <p className="mt-1.5 text-xs leading-relaxed text-[#4E525A]">
+                      {String(
+                        ev.summary ??
+                          ev.details ??
+                          ev.reason ??
+                          ev.description ??
+                          'Compliance policy event recorded.',
+                      )}
                     </p>
-                    <div className="mt-2 flex flex-wrap gap-3 font-mono text-[11px] text-[#8A95A5]">
-                      {ev.brokerId && <span>Broker: {String(ev.brokerName ?? ev.brokerId)}</span>}
-                      {ev.blindBuyerId && <span>Buyer: {String(ev.blindBuyerId)}</span>}
-                      {ev.sessionId && <span>Session: {String(ev.sessionId)}</span>}
-                    </div>
+
+                    {(ev.brokerId || ev.blindBuyerId || ev.sessionId) && (
+                      <div className="mt-2.5 flex flex-wrap gap-1.5 text-[11px] tabular-nums text-[#686C74]">
+                        {ev.brokerId && (
+                          <span className="rounded-full bg-white px-2.5 py-0.5 ring-1 ring-black/[0.06]">
+                            Advisor: {String(ev.brokerName ?? ev.brokerId)}
+                          </span>
+                        )}
+                        {ev.blindBuyerId && (
+                          <span className="rounded-full bg-white px-2.5 py-0.5 ring-1 ring-black/[0.06]">
+                            Buyer: {String(ev.blindBuyerId)}
+                          </span>
+                        )}
+                        {ev.sessionId && (
+                          <span className="rounded-full bg-white px-2.5 py-0.5 ring-1 ring-black/[0.06]">
+                            Line: {String(ev.sessionId)}
+                          </span>
+                        )}
+                      </div>
+                    )}
                   </div>
                 );
               })
@@ -492,113 +791,146 @@ export function OpsAuditWorkspace({ market, refreshSignal = 0, onDataMutated }: 
           </div>
         </section>
 
-        {/* Broker Suspension Governance */}
-        <section className="rounded-xl border border-[#222B36] bg-[#11161C] p-5 xl:col-span-6">
-          <div className="flex items-center justify-between gap-2">
+        {/* Advisor Enforcement */}
+        <section className="ios-card rounded-[26px] p-5 sm:p-6 xl:col-span-6">
+          <div className="flex items-center justify-between gap-3">
             <div>
-              <h3 className="text-base font-semibold text-[#F2EFE9]">Broker Governance & Enforcement</h3>
-              <p className="mt-0.5 text-xs text-[#8A95A5]">
-                One-click suspension revokes demand feed access and proposal privileges immediately.
+              <h2 className="font-editorial text-2xl font-medium tracking-tight text-[#141517]">
+                Advisor Enforcement
+              </h2>
+              <p className="mt-0.5 text-xs text-[#686C74]">
+                One-click suspension revokes demand feed visibility and offer submission instantly.
               </p>
             </div>
-            <span className="font-mono text-xs text-[#9CA6B4]">{brokers.length} brokers</span>
+            <span className="rounded-full bg-[#F4F2ED] px-3 py-1 text-xs font-semibold tabular-nums text-[#4E525A]">
+              {brokers.length} advisors
+            </span>
           </div>
 
-          <div className="mt-4 max-h-96 space-y-2.5 overflow-y-auto pr-1">
+          <div className="mt-4 max-h-[430px] space-y-2.5 overflow-y-auto pr-1">
             {brokers.map((broker) => (
               <div
                 key={broker.id}
-                className={`flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3.5 ${
+                className={`flex flex-wrap items-center justify-between gap-3 rounded-2xl p-3.5 ring-1 ring-inset transition-colors ${
                   broker.suspended
-                    ? 'border-[#5C1F25] bg-[#1C1113]'
-                    : 'border-[#1E2732] bg-[#0D1116]'
+                    ? 'bg-[#FEF2F2]/75 ring-[#D92D20]/25'
+                    : 'bg-[#FAF9F6] ring-black/[0.05]'
                 }`}
               >
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-sm font-semibold text-[#F2EFE9]">{broker.name}</span>
-                    <BrokerTierBadge tier={broker.tier} />
-                    <span className="font-mono text-[11px] uppercase text-[#7F8B9B]">{broker.market}</span>
+                <div className="flex min-w-0 flex-1 items-center gap-3">
+                  <div
+                    aria-hidden="true"
+                    className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${
+                      broker.suspended
+                        ? 'bg-[#D92D20]/15 text-[#B42318]'
+                        : broker.tier === 'elite'
+                          ? 'bg-[#141517] text-[#F6E3B4]'
+                          : 'bg-white text-[#141517] ring-1 ring-black/[0.06]'
+                    }`}
+                  >
+                    {getInitials(broker.name)}
                   </div>
-                  <div className="mt-1 flex flex-wrap items-center gap-3 text-xs text-[#9CA6B4]">
-                    <span>{broker.agencyName}</span>
-                    <span className="font-mono text-[#D6DCE5]">Merit {broker.meritScore}</span>
-                    <span
-                      className={`font-mono ${
-                        broker.complianceStrikes > 0 ? 'text-[#FF9296]' : 'text-[#53D8A8]'
-                      }`}
-                    >
-                      Strikes {broker.complianceStrikes}/5
-                    </span>
+
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="truncate text-sm font-semibold text-[#141517]">
+                        {broker.name}
+                      </span>
+                      <BrokerTierBadge tier={broker.tier} />
+                    </div>
+                    <div className="mt-1 flex flex-wrap items-center gap-2.5 text-xs text-[#686C74]">
+                      <span className="truncate">{broker.agencyName}</span>
+                      <span className="capitalize">({broker.market})</span>
+                      <span className="font-semibold tabular-nums text-[#141517]">
+                        Merit {broker.meritScore}
+                      </span>
+                      <span
+                        className={`font-semibold tabular-nums ${
+                          broker.complianceStrikes > 0 ? 'text-[#B42318]' : 'text-[#0E8A5F]'
+                        }`}
+                      >
+                        {broker.complianceStrikes}/5 strikes
+                      </span>
+                    </div>
                   </div>
                 </div>
 
-                <button
+                <motion.button
                   type="button"
+                  whileTap={{ scale: 0.96 }}
                   disabled={togglingBrokerId === broker.id}
                   onClick={() => void handleToggleSuspend(broker)}
-                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors disabled:opacity-50 ${
+                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors disabled:opacity-50 ${
                     broker.suspended
-                      ? 'border border-[#1B4A3B] bg-[#0D261F] text-[#7BE3BC] hover:bg-[#13362C]'
-                      : 'border border-[#6E232A] bg-[#2B1215] text-[#FF9296] hover:bg-[#3B171B]'
+                      ? 'bg-[#0E8A5F] text-white shadow-ios-sm hover:bg-[#0B734E]'
+                      : 'bg-[#FEF2F2] text-[#B42318] ring-1 ring-inset ring-[#D92D20]/25 hover:bg-[#FEE4E2]'
                   }`}
                 >
                   {broker.suspended ? (
                     <>
                       <ShieldCheck className="h-3.5 w-3.5" />
-                      {togglingBrokerId === broker.id ? 'Updating...' : 'Restore Broker'}
+                      {togglingBrokerId === broker.id ? 'Restoring...' : 'Restore Advisor'}
                     </>
                   ) : (
                     <>
                       <ShieldOff className="h-3.5 w-3.5" />
-                      {togglingBrokerId === broker.id ? 'Updating...' : 'Suspend'}
+                      {togglingBrokerId === broker.id ? 'Suspending...' : 'Suspend'}
                     </>
                   )}
-                </button>
+                </motion.button>
               </div>
             ))}
           </div>
         </section>
       </div>
 
-      {/* MASTER CLIENT PROTECTION CERTIFICATES & COMMISSION LEDGER */}
-      <section className="rounded-xl border border-[#222B36] bg-[#11161C] p-5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5">
-            <FileKey2 className="h-5 w-5 text-[#D4AF6A]" />
+      {/* Master Protection Deeds & Commission Ledger */}
+      <section className="ios-card overflow-hidden rounded-[28px]">
+        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-black/[0.06] px-6 py-6 sm:px-8">
+          <div className="flex items-center gap-3.5">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[#B68938]/12 text-[#B68938] ring-1 ring-inset ring-[#B68938]/25">
+              <FileKey2 className="h-5 w-5" />
+            </div>
             <div>
-              <h3 className="text-base font-semibold text-[#F2EFE9]">
-                Master Client Protection Certificates & Commission Ledger
-              </h3>
-              <p className="text-xs text-[#8A95A5]">
-                Immutable attribution proof generated upon Smart Reveal (Deal Lock), protecting developer commission splits.
+              <h2 className="font-editorial text-2xl font-medium tracking-tight text-[#141517]">
+                Master Protection Deeds &amp; Commission Ledger
+              </h2>
+              <p className="mt-0.5 text-xs text-[#686C74]">
+                Immutable attribution deeds generated upon Smart Reveal, locking developer
+                commission splits and advisor payouts.
               </p>
             </div>
           </div>
-          <span className="font-mono text-xs text-[#E5C687]">{certificates.length} issued</span>
+
+          <span className="rounded-full bg-[#B68938]/12 px-3.5 py-1.5 text-xs font-semibold tabular-nums text-[#8A631D] ring-1 ring-inset ring-[#B68938]/25">
+            {certificates.length} issued
+          </span>
         </div>
 
         {certificates.length === 0 ? (
-          <div className="mt-4 rounded-lg border border-[#1E2732] bg-[#0D1116] p-6 text-center text-xs text-[#8A95A5]">
-            No Smart Reveal certificates issued yet. Complete &ldquo;Smart Reveal & Reserve Unit&rdquo; in the Buyer Workspace to populate the commission ledger live.
+          <div className="px-6 py-14 text-center text-sm text-[#686C74]">
+            No Master Protection Deeds issued yet. Complete Smart Reveal in the Buyer workspace to
+            populate the commission ledger live.
           </div>
         ) : (
-          <div className="mt-4 overflow-x-auto rounded-lg border border-[#1F2833]">
+          <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
-              <thead className="border-b border-[#1E2732] bg-[#0D1116] text-[#8A95A5]">
+              <thead className="border-b border-black/[0.05] bg-[#FAF9F6] text-[#686C74]">
                 <tr>
-                  <th className="px-4 py-3 font-medium">Certificate ID</th>
-                  <th className="px-4 py-3 font-medium">Buyer / Broker</th>
-                  <th className="px-4 py-3 font-medium">Unit Code</th>
-                  <th className="px-4 py-3 font-medium">Agreed Price</th>
-                  <th className="px-4 py-3 font-medium">Platform Net</th>
-                  <th className="px-4 py-3 font-medium">Broker Share</th>
-                  <th className="px-4 py-3 font-medium">Issued</th>
+                  <th className="px-6 py-3.5 font-medium">Certificate ID</th>
+                  <th className="px-4 py-3.5 font-medium">Buyer &amp; Advisor</th>
+                  <th className="px-4 py-3.5 font-medium">Unit Code</th>
+                  <th className="px-4 py-3.5 font-medium text-right">Agreed Price</th>
+                  <th className="px-4 py-3.5 font-medium text-right">Platform Net</th>
+                  <th className="px-4 py-3.5 font-medium text-right">Advisor Payout</th>
+                  <th className="px-6 py-3.5 font-medium text-right">Issued</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#19212B] bg-[#0B0E12]">
+              <tbody className="divide-y divide-black/[0.05]">
                 {certificates.map((cert, idx) => {
-                  const certId = String(cert.certId ?? cert.certificateId ?? cert.id ?? `CERT-${idx + 1}`);
+                  const certId = String(
+                    cert.certId ?? cert.certificateId ?? cert.id ?? `CERT-${idx + 1}`,
+                  );
                   const curr = (cert.currency === 'AED' ? 'AED' : 'EGP') as 'EGP' | 'AED';
                   const platformNet =
                     typeof cert.veilPlatformFeeAmount === 'number'
@@ -616,29 +948,38 @@ export function OpsAuditWorkspace({ market, refreshSignal = 0, onDataMutated }: 
                         : undefined;
 
                   return (
-                    <tr key={certId} className="hover:bg-white/[0.02]">
-                      <td className="whitespace-nowrap px-4 py-3 font-mono font-semibold text-[#E5C687]">
-                        {certId}
+                    <tr
+                      key={certId}
+                      className="transition-colors hover:bg-[#FAF9F6]/80"
+                    >
+                      <td className="whitespace-nowrap px-6 py-4">
+                        <span className="inline-flex rounded-full bg-[#B68938]/12 px-2.5 py-1 font-mono text-[11px] font-semibold text-[#8A631D]">
+                          {certId}
+                        </span>
                       </td>
-                      <td className="px-4 py-3">
-                        <div className="font-mono text-[#F2EFE9]">{String(cert.blindBuyerId ?? '—')}</div>
-                        <div className="text-[11px] text-[#8A95A5]">
+                      <td className="px-4 py-4">
+                        <div className="font-semibold tabular-nums text-[#141517]">
+                          {String(cert.blindBuyerId ?? '—')}
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-[#686C74]">
                           {String(cert.brokerName ?? cert.brokerId ?? '—')}
                         </div>
                       </td>
-                      <td className="whitespace-nowrap px-4 py-3 font-mono text-[#D5DDE8]">
+                      <td className="whitespace-nowrap px-4 py-4 font-mono font-medium text-[#141517]">
                         {String(cert.unitCode ?? '—')}
                       </td>
-                      <td className="whitespace-nowrap px-4 py-3 font-mono tabular-nums text-[#F2EFE9]">
-                        {typeof cert.agreedPrice === 'number' ? formatMoney(cert.agreedPrice, curr) : '—'}
+                      <td className="whitespace-nowrap px-4 py-4 text-right font-semibold tabular-nums text-[#141517]">
+                        {typeof cert.agreedPrice === 'number'
+                          ? formatMoney(cert.agreedPrice, curr)
+                          : '—'}
                       </td>
-                      <td className="whitespace-nowrap px-4 py-3 font-mono tabular-nums text-[#53D8A8]">
+                      <td className="whitespace-nowrap px-4 py-4 text-right font-semibold tabular-nums text-[#0E8A5F]">
                         {platformNet !== undefined ? formatMoney(platformNet, curr) : '—'}
                       </td>
-                      <td className="whitespace-nowrap px-4 py-3 font-mono tabular-nums text-[#C7D0DC]">
+                      <td className="whitespace-nowrap px-4 py-4 text-right font-semibold tabular-nums text-[#141517]">
                         {brokerCut !== undefined ? formatMoney(brokerCut, curr) : '—'}
                       </td>
-                      <td className="whitespace-nowrap px-4 py-3 font-mono text-[#8A95A5]">
+                      <td className="whitespace-nowrap px-6 py-4 text-right tabular-nums text-[#686C74]">
                         {formatTimestamp((cert.issuedAt ?? cert.createdAt) as string | undefined)}
                       </td>
                     </tr>
@@ -649,6 +990,6 @@ export function OpsAuditWorkspace({ market, refreshSignal = 0, onDataMutated }: 
           </div>
         )}
       </section>
-    </div>
+    </motion.div>
   );
 }

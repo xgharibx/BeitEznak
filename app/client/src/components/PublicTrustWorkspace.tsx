@@ -1,20 +1,88 @@
 import { useCallback, useEffect, useState } from 'react';
-import {
-  BadgeCheck,
-  Flame,
-  Lock,
-  RefreshCw,
-  ShieldAlert,
-  ShieldCheck,
-  Users,
-} from 'lucide-react';
+import { motion } from 'framer-motion';
+import { BadgeCheck, RefreshCw } from 'lucide-react';
 import { api } from '../api';
-import type { Market, PublicStatsResponse } from '../types';
+import type { Broker, Market, PublicStatsResponse } from '../types';
 import { BrokerTierBadge } from './StatusBadges';
 
 interface PublicTrustWorkspaceProps {
   market: Market;
   refreshSignal?: number;
+}
+
+const EASE_APPLE = [0.22, 1, 0.36, 1] as const;
+
+const containerVariants = {
+  hidden: { opacity: 0 },
+  visible: {
+    opacity: 1,
+    transition: { staggerChildren: 0.06, delayChildren: 0.04 },
+  },
+};
+
+const itemVariants = {
+  hidden: { opacity: 0, y: 14 },
+  visible: {
+    opacity: 1,
+    y: 0,
+    transition: { duration: 0.42, ease: EASE_APPLE },
+  },
+};
+
+function getInitials(name: string): string {
+  return name
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase() ?? '')
+    .join('');
+}
+
+function formatAuthorityLabel(authority: Broker['licenseAuthority']): string {
+  if (authority === 'DLD_RERA') return 'DLD RERA';
+  if (authority === 'REGA_FAL') return 'REGA FAL';
+  return 'GOEIC';
+}
+
+function RankMedallion({ rank }: { rank: number }) {
+  if (rank === 1) {
+    return (
+      <span
+        aria-label="Rank 1"
+        className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#B68938]/15 text-xs font-semibold tabular-nums text-[#8A631D] ring-1 ring-inset ring-[#B68938]/35"
+      >
+        01
+      </span>
+    );
+  }
+  if (rank === 2) {
+    return (
+      <span
+        aria-label="Rank 2"
+        className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#141517]/[0.07] text-xs font-semibold tabular-nums text-[#363940] ring-1 ring-inset ring-black/10"
+      >
+        02
+      </span>
+    );
+  }
+  if (rank === 3) {
+    return (
+      <span
+        aria-label="Rank 3"
+        className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#A87143]/12 text-xs font-semibold tabular-nums text-[#7C4F28] ring-1 ring-inset ring-[#A87143]/25"
+      >
+        03
+      </span>
+    );
+  }
+  return (
+    <span
+      aria-label={`Rank ${rank}`}
+      className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#F4F2ED] text-xs font-medium tabular-nums text-[#686C74]"
+    >
+      {String(rank).padStart(2, '0')}
+    </span>
+  );
 }
 
 export function PublicTrustWorkspace({ market, refreshSignal = 0 }: PublicTrustWorkspaceProps) {
@@ -34,7 +102,7 @@ export function PublicTrustWorkspace({ market, refreshSignal = 0 }: PublicTrustW
       const res = await api.getPublicStats(selectedScope);
       setStats(res);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load public transparency stats');
+      setError(err instanceof Error ? err.message : 'Unable to load public transparency ledger.');
     } finally {
       setLoading(false);
     }
@@ -44,210 +112,297 @@ export function PublicTrustWorkspace({ market, refreshSignal = 0 }: PublicTrustW
     void loadStats(scope);
   }, [scope, loadStats, refreshSignal]);
 
+  const kpis = [
+    {
+      key: 'spam',
+      label: 'Spam Calls Blocked',
+      value: stats ? stats.spamCallsBlocked.toLocaleString('en-US') : '—',
+      caption: 'Stopped via blind brief routing, quiet hours, and disposable local proxy lines.',
+      barColor: 'bg-[#0E8A5F]',
+    },
+    {
+      key: 'burned',
+      label: 'Bridges Severed',
+      value: stats ? stats.bridgesBurned.toLocaleString('en-US') : '—',
+      caption: 'Masked switchboard routes permanently destroyed in under 200ms on buyer request.',
+      barColor: 'bg-[#D92D20]',
+    },
+    {
+      key: 'bait',
+      label: 'Bait Prices Caught',
+      value: stats ? stats.baitFlagsCaught.toLocaleString('en-US') : '—',
+      caption: 'Unrealistic teaser quotes flagged automatically by the AI Proposal Auditor.',
+      barColor: 'bg-[#B68938]',
+    },
+    {
+      key: 'advisors',
+      label: 'Verified Licensed Advisors',
+      value: stats ? stats.activeVerifiedBrokers.toLocaleString('en-US') : '—',
+      caption: 'GOEIC and DLD RERA credentialed advisors competing strictly on verified merit.',
+      barColor: 'bg-[#141517]',
+    },
+  ];
+
   return (
-    <div className="space-y-6">
-      {/* Transparency Guarantee Hero Banner */}
-      <section className="rounded-xl border border-[#222B36] bg-[#11161C] p-6 sm:p-7">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="max-w-2xl">
-            <h2 className="font-serif text-2xl font-medium tracking-tight text-[#F2EFE9] sm:text-3xl">
-              Public Anti-Spam Trust Ledger
-            </h2>
-            <p className="mt-2 text-sm leading-relaxed text-[#9CA6B4]">
-              BeitEznak operates on a verifiable zero-data-sale guarantee. Buyer phone numbers never leave our isolated AES-256-GCM Privacy Vault, and broker ranking cannot be bought through sponsored listings.
-            </p>
+    <motion.div
+      variants={containerVariants}
+      initial="hidden"
+      animate="visible"
+      className="space-y-6 sm:space-y-8"
+    >
+      {/* Full-Bleed Architectural Privacy Hero */}
+      <motion.section
+        variants={itemVariants}
+        className="relative flex min-h-[380px] flex-col justify-between overflow-hidden rounded-[28px] shadow-ios-lg ring-1 ring-black/[0.06] sm:min-h-[430px]"
+      >
+        <img
+          src="/images/sanctuary-hero.jpg"
+          alt="Sunlit architectural courtyard representing BeitEznak client privacy"
+          className="absolute inset-0 h-full w-full object-cover object-center"
+        />
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 bg-gradient-to-t from-[#141517]/55 via-[#141517]/15 to-[#141517]/20"
+        />
+
+        {/* Quiet Top Status Strip */}
+        <div className="relative z-10 flex items-center justify-between gap-3 p-5 sm:p-7">
+          <div className="ios-glass inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-xs font-semibold text-[#141517]">
+            <span
+              className={`h-2 w-2 rounded-full ${
+                stats?.zeroPiiGuarantee !== false ? 'bg-[#0E8A5F]' : 'bg-[#B68938]'
+              }`}
+            />
+            {stats?.zeroPiiGuarantee !== false
+              ? 'Zero-Data-Sale Guarantee Verified'
+              : 'Verification Check Pending'}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex rounded-lg border border-[#26303D] bg-[#0B0E11] p-1 text-xs">
-              {(['all', 'cairo', 'dubai'] as const).map((opt) => (
-                <button
-                  key={opt}
-                  type="button"
-                  onClick={() => setScope(opt)}
-                  className={`rounded-md px-3 py-1.5 font-medium capitalize transition-colors ${
-                    scope === opt
-                      ? 'bg-[#1B242F] text-[#F2EFE9]'
-                      : 'text-[#8A95A5] hover:text-[#D5DDE8]'
-                  }`}
-                >
-                  {opt === 'all' ? 'All Markets' : opt}
-                </button>
-              ))}
+          <motion.button
+            type="button"
+            whileTap={{ scale: 0.94 }}
+            onClick={() => void loadStats(scope)}
+            disabled={loading}
+            title="Refresh live transparency ledger"
+            aria-label="Refresh live transparency ledger"
+            className="ios-glass inline-flex h-9 w-9 items-center justify-center rounded-full text-[#141517] transition-opacity hover:opacity-85 disabled:opacity-50"
+          >
+            <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+          </motion.button>
+        </div>
+
+        {/* Translucent Alabaster-Glass Editorial Bottom Overlay */}
+        <div className="relative z-10 m-4 rounded-[22px] p-5 ios-glass sm:m-6 sm:p-7">
+          <div className="flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
+            <div className="max-w-2xl">
+              <h1 className="font-editorial text-3xl font-medium leading-[1.12] tracking-tight text-[#141517] sm:text-[42px]">
+                Privacy you don&apos;t have to take on faith.
+              </h1>
+              <p className="mt-2.5 text-sm leading-relaxed text-[#4E525A]">
+                Your phone number never leaves BeitEznak&apos;s isolated AES-256-GCM Privacy Vault.
+                Licensed advisors earn access to verified buyers strictly through honest pricing,
+                fast response times, and spotless compliance.
+              </p>
             </div>
-            <button
-              type="button"
-              onClick={() => void loadStats(scope)}
-              disabled={loading}
-              className="rounded-lg border border-[#26303D] bg-[#0D1116] p-2 text-[#9CA6B4] hover:text-[#F2EFE9]"
-              title="Refresh public ledger"
-            >
-              <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
-            </button>
-          </div>
-        </div>
 
-        {/* Zero Data Sale Strip */}
-        <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#1B4A3B] bg-[#0D261F]/55 px-4 py-3 text-xs">
-          <div className="flex items-center gap-2.5 text-[#C2F0DC]">
-            <Lock className="h-4 w-4 shrink-0 text-[#18A874]" />
-            <span>
-              <strong>Zero-Data-Sale Guarantee:</strong>{' '}
-              {stats?.zeroPiiGuarantee !== false
-                ? 'Active — Core Brokerage Database stores zero buyer phone numbers, emails, or legal names.'
-                : 'Audit check pending'}
-            </span>
+            {/* iOS Segmented Scope Switcher */}
+            <div
+              role="group"
+              aria-label="Filter public trust ledger by market"
+              className="inline-flex shrink-0 self-start rounded-full bg-[#141517]/[0.06] p-1 text-xs lg:self-end"
+            >
+              {(['all', 'cairo', 'dubai'] as const).map((opt) => {
+                const active = scope === opt;
+                return (
+                  <button
+                    key={opt}
+                    type="button"
+                    onClick={() => setScope(opt)}
+                    className={`relative rounded-full px-3.5 py-1.5 font-semibold transition-colors ${
+                      active ? 'text-[#141517]' : 'text-[#5C6068] hover:text-[#141517]'
+                    }`}
+                  >
+                    {active && (
+                      <motion.span
+                        layoutId="trustScopePill"
+                        transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+                        className="absolute inset-0 rounded-full bg-white shadow-ios-sm"
+                      />
+                    )}
+                    <span className="relative z-10">
+                      {opt === 'all' ? 'All Markets' : opt === 'cairo' ? 'Cairo' : 'Dubai'}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
-          <span className="font-mono text-[11px] text-[#6BE1B5]">SPLIT-BRAIN ACTIVE</span>
         </div>
-      </section>
+      </motion.section>
 
       {error && (
-        <div className="rounded-lg border border-[#5C1F25] bg-[#2B1215] px-4 py-3 text-sm text-[#F7B0B3]">
+        <div
+          role="alert"
+          className="rounded-2xl bg-[#FEF2F2] px-4 py-3 text-sm text-[#991B1B] ring-1 ring-inset ring-[#D92D20]/20"
+        >
           {error}
         </div>
       )}
 
-      {/* Live Counter Grid */}
-      <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="rounded-xl border border-[#222B36] bg-[#11161C] p-5">
-          <div className="flex items-center justify-between text-xs text-[#9CA6B4]">
-            <span>Spam Calls Blocked</span>
-            <ShieldCheck className="h-4 w-4 text-[#18A874]" />
-          </div>
-          <div className="mt-3 font-mono text-3xl font-semibold tabular-nums text-[#F2EFE9]">
-            {stats ? stats.spamCallsBlocked.toLocaleString('en-US') : '—'}
-          </div>
-          <p className="mt-2 text-xs text-[#7F8B9B]">
-            Prevented through blind brief routing, quiet hours & proxy DIDs.
-          </p>
-        </div>
+      {/* 4 Airy Calm Editorial KPI Stat Tiles */}
+      <motion.section
+        variants={containerVariants}
+        aria-label="Live anti-spam protection counters"
+        className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4"
+      >
+        {kpis.map((kpi) => (
+          <motion.article
+            key={kpi.key}
+            variants={itemVariants}
+            className="ios-card flex flex-col justify-between rounded-[24px] p-6 sm:p-7"
+          >
+            <div>
+              <div className="flex items-center gap-2.5">
+                <span className={`h-[3px] w-5 rounded-full ${kpi.barColor}`} aria-hidden="true" />
+                <h2 className="text-[13px] font-medium text-[#686C74]">{kpi.label}</h2>
+              </div>
+              <div className="mt-4 text-4xl font-semibold tracking-tight tabular-nums text-[#141517] sm:text-[42px]">
+                {kpi.value}
+              </div>
+            </div>
+            <p className="mt-4 text-xs leading-relaxed text-[#686C74]">{kpi.caption}</p>
+          </motion.article>
+        ))}
+      </motion.section>
 
-        <div className="rounded-xl border border-[#222B36] bg-[#11161C] p-5">
-          <div className="flex items-center justify-between text-xs text-[#9CA6B4]">
-            <span>Bridges Burned</span>
-            <Flame className="h-4 w-4 text-[#E5484D]" />
-          </div>
-          <div className="mt-3 font-mono text-3xl font-semibold tabular-nums text-[#F2EFE9]">
-            {stats ? stats.bridgesBurned.toLocaleString('en-US') : '—'}
-          </div>
-          <p className="mt-2 text-xs text-[#7F8B9B]">
-            Proxy routes permanently destroyed in &lt;200ms upon buyer request.
-          </p>
-        </div>
-
-        <div className="rounded-xl border border-[#222B36] bg-[#11161C] p-5">
-          <div className="flex items-center justify-between text-xs text-[#9CA6B4]">
-            <span>Bait-Flags Caught</span>
-            <ShieldAlert className="h-4 w-4 text-[#E5A032]" />
-          </div>
-          <div className="mt-3 font-mono text-3xl font-semibold tabular-nums text-[#F2EFE9]">
-            {stats ? stats.baitFlagsCaught.toLocaleString('en-US') : '—'}
-          </div>
-          <p className="mt-2 text-xs text-[#7F8B9B]">
-            Unrealistic below-market teaser prices caught by the AI Proposal Auditor.
-          </p>
-        </div>
-
-        <div className="rounded-xl border border-[#222B36] bg-[#11161C] p-5">
-          <div className="flex items-center justify-between text-xs text-[#9CA6B4]">
-            <span>Active Verified Brokers</span>
-            <Users className="h-4 w-4 text-[#D4AF6A]" />
-          </div>
-          <div className="mt-3 font-mono text-3xl font-semibold tabular-nums text-[#F2EFE9]">
-            {stats ? stats.activeVerifiedBrokers.toLocaleString('en-US') : '—'}
-          </div>
-          <p className="mt-2 text-xs text-[#7F8B9B]">
-            GOEIC & DLD/RERA license-checked brokers competing strictly on merit.
-          </p>
-        </div>
-      </section>
-
-      {/* Verified Merit Broker Leaderboard */}
-      <section className="rounded-xl border border-[#222B36] bg-[#11161C] p-5 sm:p-6">
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <div>
-            <h3 className="text-lg font-semibold text-[#F2EFE9]">Verified Merit Broker Leaderboard</h3>
-            <p className="mt-1 text-xs text-[#9CA6B4]">
-              No sponsored slots or paid ad boosts. Brokers earn access to Silver & Gold verified buyers purely through quote accuracy, SLA speed, and zero poaching violations.
+      {/* Editorial Verified Advisor Leaderboard */}
+      <motion.section variants={itemVariants} className="ios-card overflow-hidden rounded-[28px]">
+        <div className="flex flex-wrap items-end justify-between gap-4 border-b border-black/[0.06] px-6 py-6 sm:px-8">
+          <div className="max-w-2xl">
+            <h2 className="font-editorial text-2xl font-medium tracking-tight text-[#141517] sm:text-[28px]">
+              Verified Advisor Leaderboard
+            </h2>
+            <p className="mt-1.5 text-sm leading-relaxed text-[#686C74]">
+              No sponsored slots or paid ad boosts. Advisors are ranked transparently on quote
+              accuracy, response speed, and zero contact-poaching strikes.
             </p>
           </div>
-          <span className="font-mono text-xs text-[#8A95A5]">
-            {stats?.leaderboard.length ?? 0} ranked brokers
+
+          <span className="inline-flex items-center rounded-full bg-[#F4F2ED] px-3.5 py-1.5 text-xs font-semibold tabular-nums text-[#4E525A] ring-1 ring-inset ring-black/[0.05]">
+            {stats?.leaderboard.length ?? 0} ranked advisors
           </span>
         </div>
 
-        <div className="mt-5 overflow-x-auto rounded-lg border border-[#1E2732]">
-          <table className="w-full text-left text-xs">
-            <thead className="border-b border-[#1E2732] bg-[#0D1116] text-[#8A95A5]">
-              <tr>
-                <th className="px-4 py-3 font-medium">Rank</th>
-                <th className="px-4 py-3 font-medium">Broker & Agency</th>
-                <th className="px-4 py-3 font-medium">License</th>
-                <th className="px-4 py-3 font-medium">Tier</th>
-                <th className="px-4 py-3 font-medium">Merit Score</th>
-                <th className="px-4 py-3 font-medium">Price Accuracy</th>
-                <th className="px-4 py-3 font-medium">Avg SLA</th>
-                <th className="px-4 py-3 font-medium">Closed Deals</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#18202A] bg-[#0B0E12]">
-              {!stats || stats.leaderboard.length === 0 ? (
-                <tr>
-                  <td colSpan={8} className="px-4 py-8 text-center text-[#7F8B9B]">
-                    {loading ? 'Loading verified leaderboard...' : 'No active brokers found for this scope.'}
-                  </td>
-                </tr>
-              ) : (
-                stats.leaderboard.map((broker, idx) => (
-                  <tr key={broker.id} className="transition-colors hover:bg-white/[0.02]">
-                    <td className="whitespace-nowrap px-4 py-3.5 font-mono text-sm font-semibold text-[#D4AF6A]">
-                      #{String(idx + 1).padStart(2, '0')}
-                    </td>
-                    <td className="px-4 py-3.5">
-                      <div className="font-semibold text-[#F2EFE9]">{broker.name}</div>
-                      <div className="mt-0.5 text-[11px] text-[#8A95A5]">
+        {/* Desktop Column Labels */}
+        <div className="hidden grid-cols-12 items-center gap-4 border-b border-black/[0.05] bg-[#FAF9F6] px-8 py-3 text-xs font-medium text-[#686C74] md:grid">
+          <div className="col-span-4">Advisor &amp; Agency</div>
+          <div className="col-span-2">Regulatory License</div>
+          <div className="col-span-2">Tier</div>
+          <div className="col-span-2">Merit Score</div>
+          <div className="col-span-1 text-right">SLA</div>
+          <div className="col-span-1 text-right">Accuracy</div>
+        </div>
+
+        {!stats || stats.leaderboard.length === 0 ? (
+          <div className="px-6 py-14 text-center text-sm text-[#686C74]">
+            {loading
+              ? 'Loading verified advisor rankings...'
+              : 'No active verified advisors found for this market scope.'}
+          </div>
+        ) : (
+          <div className="divide-y divide-black/[0.05]">
+            {stats.leaderboard.map((broker, idx) => {
+              const rank = idx + 1;
+              const meritPct = Math.min(100, Math.max(0, broker.meritScore));
+              return (
+                <motion.div
+                  key={broker.id}
+                  initial={{ opacity: 0, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.32, delay: idx * 0.04, ease: EASE_APPLE }}
+                  className="grid grid-cols-1 gap-4 px-6 py-5 transition-colors hover:bg-[#FAF9F6]/80 sm:px-8 md:grid-cols-12 md:items-center"
+                >
+                  {/* Rank + Advisor Identity */}
+                  <div className="flex items-center gap-3.5 md:col-span-4">
+                    <RankMedallion rank={rank} />
+                    <div
+                      aria-hidden="true"
+                      className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${
+                        broker.tier === 'elite'
+                          ? 'bg-[#141517] text-[#F6E3B4]'
+                          : 'bg-[#F4F2ED] text-[#141517] ring-1 ring-inset ring-black/[0.06]'
+                      }`}
+                    >
+                      {getInitials(broker.name)}
+                    </div>
+                    <div className="min-w-0">
+                      <div className="truncate text-sm font-semibold text-[#141517]">
+                        {broker.name}
+                      </div>
+                      <div className="mt-0.5 truncate text-xs text-[#686C74]">
                         {broker.agencyName} ({broker.market === 'cairo' ? 'Cairo' : 'Dubai'})
                       </div>
-                    </td>
-                    <td className="whitespace-nowrap px-4 py-3.5">
-                      <span className="inline-flex items-center gap-1 font-mono text-[11px] text-[#7BE3BC]">
-                        <BadgeCheck className="h-3.5 w-3.5 text-[#18A874]" />
-                        {broker.licenseAuthority} {broker.licenseNumber}
+                    </div>
+                  </div>
+
+                  {/* License Badge */}
+                  <div className="flex items-center md:col-span-2">
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-[#0E8A5F]/10 px-2.5 py-1 text-xs font-medium tabular-nums text-[#0B6E4B] ring-1 ring-inset ring-[#0E8A5F]/20">
+                      <BadgeCheck className="h-3.5 w-3.5 shrink-0 text-[#0E8A5F]" />
+                      <span className="truncate">
+                        {formatAuthorityLabel(broker.licenseAuthority)} {broker.licenseNumber}
                       </span>
-                    </td>
-                    <td className="whitespace-nowrap px-4 py-3.5">
-                      <BrokerTierBadge tier={broker.tier} />
-                    </td>
-                    <td className="whitespace-nowrap px-4 py-3.5">
-                      <div className="flex items-center gap-2.5">
-                        <div className="h-1.5 w-20 overflow-hidden rounded-full bg-[#1C242E]">
-                          <div
-                            className="h-full rounded-full bg-[#18A874]"
-                            style={{ width: `${Math.min(100, Math.max(0, broker.meritScore))}%` }}
+                    </span>
+                  </div>
+
+                  {/* Tier */}
+                  <div className="flex items-center gap-2 md:col-span-2">
+                    <BrokerTierBadge tier={broker.tier} />
+                  </div>
+
+                  {/* Merit Score Progress Bar */}
+                  <div className="md:col-span-2">
+                    <div className="flex items-center justify-between gap-2 md:justify-start">
+                      <span className="text-xs text-[#686C74] md:hidden">Merit Score</span>
+                      <div className="flex flex-1 items-center gap-2.5">
+                        <div className="h-2 w-full max-w-[110px] overflow-hidden rounded-full bg-[#ECE9E1]">
+                          <motion.div
+                            initial={{ width: 0 }}
+                            animate={{ width: `${meritPct}%` }}
+                            transition={{ duration: 0.65, delay: 0.1 + idx * 0.04, ease: EASE_APPLE }}
+                            className={`h-full rounded-full ${
+                              broker.tier === 'elite' ? 'bg-[#B68938]' : 'bg-[#0E8A5F]'
+                            }`}
                           />
                         </div>
-                        <span className="font-mono font-semibold tabular-nums text-[#F2EFE9]">
+                        <span className="text-sm font-semibold tabular-nums text-[#141517]">
                           {broker.meritScore}
                         </span>
                       </div>
-                    </td>
-                    <td className="whitespace-nowrap px-4 py-3.5 font-mono tabular-nums text-[#53D8A8]">
-                      {broker.accuracyRate}%
-                    </td>
-                    <td className="whitespace-nowrap px-4 py-3.5 font-mono tabular-nums text-[#C7D0DC]">
-                      {broker.responseSlaMinutes}m
-                    </td>
-                    <td className="whitespace-nowrap px-4 py-3.5 font-mono tabular-nums text-[#F2EFE9]">
-                      {broker.closedDeals}
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
-      </section>
-    </div>
+                    </div>
+                  </div>
+
+                  {/* SLA & Accuracy */}
+                  <div className="flex items-center justify-between gap-4 text-xs md:col-span-2 md:grid md:grid-cols-2 md:gap-4">
+                    <div className="flex items-center gap-2 md:block md:text-right">
+                      <span className="text-[#686C74] md:hidden">Response SLA</span>
+                      <span className="text-sm font-medium tabular-nums text-[#141517]">
+                        {broker.responseSlaMinutes}m
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2 md:block md:text-right">
+                      <span className="text-[#686C74] md:hidden">Accuracy</span>
+                      <span className="text-sm font-semibold tabular-nums text-[#0E8A5F]">
+                        {broker.accuracyRate}%
+                      </span>
+                    </div>
+                  </div>
+                </motion.div>
+              );
+            })}
+          </div>
+        )}
+      </motion.section>
+    </motion.div>
   );
 }

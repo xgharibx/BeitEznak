@@ -1,13 +1,16 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertTriangle,
   BadgeCheck,
   Briefcase,
   CheckCircle2,
+  ChevronDown,
   FilePlus2,
   MessageSquare,
   PhoneCall,
   PhoneOff,
+  Plus,
   QrCode,
   RefreshCw,
   Send,
@@ -15,7 +18,6 @@ import {
   ShieldCheck,
   ShieldOff,
   Star,
-  UserPlus,
   X,
 } from 'lucide-react';
 import { api, ApiError } from '../api';
@@ -43,6 +45,7 @@ import {
   IntentTierBadge,
   SessionStatusBadge,
 } from './StatusBadges';
+import { MaskedCallSheet, type CallSheetState } from './ios/MaskedCallSheet';
 
 interface BrokerWorkspaceProps {
   market: Market;
@@ -50,6 +53,71 @@ interface BrokerWorkspaceProps {
 }
 
 type BrokerTab = 'feed' | 'channels';
+
+const EASE_APPLE = [0.22, 1, 0.36, 1] as const;
+
+function getInitials(name: string): string {
+  return name
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase() ?? '')
+    .join('');
+}
+
+function formatAuthorityLabel(authority: LicenseAuthority): string {
+  if (authority === 'DLD_RERA') return 'DLD RERA';
+  if (authority === 'REGA_FAL') return 'REGA FAL';
+  return 'GOEIC';
+}
+
+function MeritScoreRing({ score, tier }: { score: number; tier: Broker['tier'] }) {
+  const clamped = Math.min(100, Math.max(0, score));
+  const radius = 18;
+  const circumference = 2 * Math.PI * radius;
+  const offset = circumference - (clamped / 100) * circumference;
+  const strokeColor = tier === 'elite' ? '#B68938' : '#0E8A5F';
+
+  return (
+    <div className="flex items-center gap-2.5" title={`Merit Score ${clamped} out of 100`}>
+      <div className="relative flex h-11 w-11 items-center justify-center">
+        <svg className="h-11 w-11 -rotate-90" viewBox="0 0 44 44" aria-hidden="true">
+          <circle
+            cx="22"
+            cy="22"
+            r={radius}
+            fill="none"
+            stroke="#EAE6DD"
+            strokeWidth="3.2"
+          />
+          <motion.circle
+            cx="22"
+            cy="22"
+            r={radius}
+            fill="none"
+            stroke={strokeColor}
+            strokeWidth="3.2"
+            strokeLinecap="round"
+            strokeDasharray={circumference}
+            initial={{ strokeDashoffset: circumference }}
+            animate={{ strokeDashoffset: offset }}
+            transition={{ duration: 0.7, ease: EASE_APPLE }}
+          />
+        </svg>
+        <span className="absolute text-xs font-semibold tabular-nums text-[#141517]">
+          {clamped}
+        </span>
+      </div>
+      <div className="hidden leading-tight sm:block">
+        <div className="text-[11px] font-medium text-[#686C74]">Merit</div>
+        <div className="text-xs font-semibold tabular-nums text-[#141517]">{clamped}/100</div>
+      </div>
+    </div>
+  );
+}
+
+const INPUT_CLASS =
+  'mt-1.5 w-full rounded-2xl bg-[#F4F2ED] px-3.5 py-2.5 text-sm text-[#141517] ring-1 ring-inset ring-black/[0.06] placeholder:text-[#8B8F97] transition-all focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#141517]/20';
 
 export function BrokerWorkspace({ market, onDataMutated }: BrokerWorkspaceProps) {
   const [brokers, setBrokers] = useState<Broker[]>([]);
@@ -65,8 +133,8 @@ export function BrokerWorkspace({ market, onDataMutated }: BrokerWorkspaceProps)
 
   const [tab, setTab] = useState<BrokerTab>('feed');
 
-  // Register new broker form
-  const [showRegisterForm, setShowRegisterForm] = useState(false);
+  // Collapsible Advisor Registration Sheet
+  const [showRegisterSheet, setShowRegisterSheet] = useState(false);
   const [regName, setRegName] = useState('');
   const [regAgency, setRegAgency] = useState('');
   const [regAuthority, setRegAuthority] = useState<LicenseAuthority>(
@@ -81,6 +149,7 @@ export function BrokerWorkspace({ market, onDataMutated }: BrokerWorkspaceProps)
   const [registering, setRegistering] = useState(false);
 
   // Submit Blind Proposal form
+  const offerPanelRef = useRef<HTMLElement | null>(null);
   const [targetBriefId, setTargetBriefId] = useState<string>('');
   const [propProject, setPropProject] = useState(
     market === 'cairo' ? 'Mountain View iCity' : 'Park Heights — Dubai Hills',
@@ -100,6 +169,7 @@ export function BrokerWorkspace({ market, onDataMutated }: BrokerWorkspaceProps)
   );
   const [submittingProp, setSubmittingProp] = useState(false);
   const [lastSubmittedProposal, setLastSubmittedProposal] = useState<Proposal | null>(null);
+  const [lastSubmissionRedacted, setLastSubmissionRedacted] = useState(false);
 
   // Active broker channel detail
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
@@ -108,11 +178,12 @@ export function BrokerWorkspace({ market, onDataMutated }: BrokerWorkspaceProps)
   const [sessionReview, setSessionReview] = useState<DoubleBlindReview | null>(null);
   const [loadingSession, setLoadingSession] = useState(false);
 
-  // Broker chat & redial tester
+  // Broker chat & Masked Call Sheet
   const [chatText, setChatText] = useState('');
   const [sendingChat, setSendingChat] = useState(false);
   const [redialing, setRedialing] = useState(false);
-  const [callResult, setCallResult] = useState<
+  const [callSheet, setCallSheet] = useState<CallSheetState | null>(null);
+  const [callReceipt, setCallReceipt] = useState<
     | { kind: 'connected'; data: MaskedCallResponse }
     | { kind: 'rejected'; status: number; code?: string; error: string }
     | null
@@ -141,9 +212,11 @@ export function BrokerWorkspace({ market, onDataMutated }: BrokerWorkspaceProps)
     setPropTotalPrice(market === 'cairo' ? 13200000 : 2950000);
     setPropDownPayment(market === 'cairo' ? 2000000 : 600000);
     setLastSubmittedProposal(null);
+    setLastSubmissionRedacted(false);
     setSelectedSessionId(null);
     setActiveSession(null);
-    setCallResult(null);
+    setCallSheet(null);
+    setCallReceipt(null);
   }, [market]);
 
   const loadBrokers = useCallback(async () => {
@@ -158,7 +231,7 @@ export function BrokerWorkspace({ market, onDataMutated }: BrokerWorkspaceProps)
     } catch (err) {
       setBanner({
         tone: 'err',
-        text: err instanceof Error ? err.message : 'Failed to load brokers',
+        text: err instanceof Error ? err.message : 'Failed to load advisors.',
       });
     } finally {
       setLoadingBrokers(false);
@@ -192,7 +265,7 @@ export function BrokerWorkspace({ market, onDataMutated }: BrokerWorkspaceProps)
       } catch (err) {
         setBanner({
           tone: 'err',
-          text: err instanceof Error ? err.message : 'Failed to load broker demand feed',
+          text: err instanceof Error ? err.message : 'Failed to load advisor demand feed.',
         });
       } finally {
         setLoadingFeed(false);
@@ -219,7 +292,7 @@ export function BrokerWorkspace({ market, onDataMutated }: BrokerWorkspaceProps)
     } catch (err) {
       setBanner({
         tone: 'err',
-        text: err instanceof Error ? err.message : 'Failed to load session',
+        text: err instanceof Error ? err.message : 'Failed to load private line details.',
       });
     } finally {
       setLoadingSession(false);
@@ -228,7 +301,7 @@ export function BrokerWorkspace({ market, onDataMutated }: BrokerWorkspaceProps)
 
   useEffect(() => {
     if (selectedSessionId) {
-      setCallResult(null);
+      setCallReceipt(null);
       void loadSessionDetail(selectedSessionId);
     } else {
       setActiveSession(null);
@@ -261,24 +334,27 @@ export function BrokerWorkspace({ market, onDataMutated }: BrokerWorkspaceProps)
         name: regName.trim(),
         agencyName: regAgency.trim(),
         market,
-        districts: districtArr.length > 0 ? districtArr : [market === 'cairo' ? 'New Cairo' : 'Dubai Hills Estate'],
+        districts:
+          districtArr.length > 0
+            ? districtArr
+            : [market === 'cairo' ? 'New Cairo' : 'Dubai Hills Estate'],
         licenseAuthority: regAuthority,
         licenseNumber: regLicenseNumber.trim(),
       });
       await loadBrokers();
       setSelectedBrokerId(res.broker.id);
-      setShowRegisterForm(false);
+      setShowRegisterSheet(false);
       setRegName('');
       setRegAgency('');
       setBanner({
         tone: 'ok',
-        text: `Broker ${res.broker.name} verified by AI Ops Copilot (${res.broker.licenseAuthority} ${res.broker.licenseNumber}).`,
+        text: `Advisor ${res.broker.name} verified (${formatAuthorityLabel(res.broker.licenseAuthority)} ${res.broker.licenseNumber}) and admitted to the merit pool.`,
       });
       onDataMutated?.();
     } catch (err) {
       setBanner({
         tone: 'err',
-        text: err instanceof Error ? err.message : 'Broker registration failed',
+        text: err instanceof Error ? err.message : 'Advisor registration failed.',
       });
     } finally {
       setRegistering(false);
@@ -296,7 +372,9 @@ export function BrokerWorkspace({ market, onDataMutated }: BrokerWorkspaceProps)
       setPropYears(8);
       setPropMaintenancePct(8);
       setPropDeliveryYear(2028);
-      setPropNotes('Verified developer stack facing central park. Exact price sheet attached in viewing.');
+      setPropNotes(
+        'Verified developer stack facing central park. Exact price sheet ready for scheduled viewing.',
+      );
     } else {
       setPropProject('Park Heights — Dubai Hills');
       setPropDistrict(selectedBrief?.district ?? 'Dubai Hills Estate');
@@ -307,7 +385,9 @@ export function BrokerWorkspace({ market, onDataMutated }: BrokerWorkspaceProps)
       setPropYears(5);
       setPropMaintenancePct(2);
       setPropDeliveryYear(2027);
-      setPropNotes('High-floor vacant unit, DLD-verified title deed ready for mortgage or cash transfer.');
+      setPropNotes(
+        'High-floor vacant unit, DLD-verified title deed ready for mortgage or cash transfer.',
+      );
     }
   };
 
@@ -317,7 +397,7 @@ export function BrokerWorkspace({ market, onDataMutated }: BrokerWorkspaceProps)
       setPropDistrict(selectedBrief?.district ?? 'New Cairo');
       setPropUnitType(selectedBrief?.unitType ?? '3BR Apartment');
       setPropAreaSqm(200);
-      setPropTotalPrice(6800000); // ~34,000 EGP/sqm — severely below New Cairo median!
+      setPropTotalPrice(6800000);
       setPropDownPayment(700000);
       setPropYears(10);
       setPropMaintenancePct(14);
@@ -328,7 +408,7 @@ export function BrokerWorkspace({ market, onDataMutated }: BrokerWorkspaceProps)
       setPropDistrict(selectedBrief?.district ?? 'Dubai Hills Estate');
       setPropUnitType(selectedBrief?.unitType ?? '2BR Apartment');
       setPropAreaSqm(135);
-      setPropTotalPrice(1350000); // ~10,000 AED/sqm — drastically below Dubai median!
+      setPropTotalPrice(1350000);
       setPropDownPayment(250000);
       setPropYears(7);
       setPropMaintenancePct(6);
@@ -337,11 +417,19 @@ export function BrokerWorkspace({ market, onDataMutated }: BrokerWorkspaceProps)
     }
   };
 
+  const handleSelectBriefForOffer = (briefId: string) => {
+    setTargetBriefId(briefId);
+    if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+      offerPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  };
+
   const handleSubmitProposal = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedBrokerId || !targetBriefId) return;
     setSubmittingProp(true);
     setLastSubmittedProposal(null);
+    setLastSubmissionRedacted(false);
     try {
       const res = await api.submitProposal({
         briefId: targetBriefId,
@@ -358,26 +446,27 @@ export function BrokerWorkspace({ market, onDataMutated }: BrokerWorkspaceProps)
         notes: propNotes.trim(),
       });
       setLastSubmittedProposal(res.proposal);
+      setLastSubmissionRedacted(Boolean(res.notesRedacted));
       if (res.complianceStrike || res.proposal.aiAudit.baitPriceFlag) {
         await loadBrokers();
       }
       await loadBrokerFeed(selectedBrokerId);
       const strikeSuffix = res.notesRedacted
-        ? ' Anti-Leakage Scrubber also redacted contact details in notes (-8 Merit strike).'
+        ? ' Anti-Leakage Guard also redacted off-platform contact details in notes (-8 Merit strike).'
         : '';
       setBanner({
         tone: res.proposal.aiAudit.baitPriceFlag || res.notesRedacted ? 'warn' : 'ok',
         text: res.proposal.aiAudit.baitPriceFlag
-          ? `Proposal submitted, but AI Auditor flagged BAIT-PRICE WARNING (${formatExactMoney(res.proposal.aiAudit.pricePerSqm, currency)}/sqm vs median ${formatExactMoney(res.proposal.aiAudit.marketMedianPerSqm, currency)}/sqm).${strikeSuffix}`
+          ? `Offer delivered with Bait-Price Alert (${formatExactMoney(res.proposal.aiAudit.pricePerSqm, currency)}/sqm vs median ${formatExactMoney(res.proposal.aiAudit.marketMedianPerSqm, currency)}/sqm).${strikeSuffix}`
           : res.notesRedacted
-            ? `Proposal delivered blindly to ${selectedBrief?.blindBuyerId ?? 'buyer'}, but Anti-Leakage Scrubber redacted off-platform contact details in notes (-8 Merit strike).`
-            : `Proposal passed AI Audit and delivered blindly to ${selectedBrief?.blindBuyerId ?? 'buyer'}.`,
+            ? `Offer delivered blindly to ${selectedBrief?.blindBuyerId ?? 'buyer'}, but Anti-Leakage Guard redacted contact details in notes (-8 Merit strike).`
+            : `Offer passed AI Audit and was delivered blindly to ${selectedBrief?.blindBuyerId ?? 'buyer'}.`,
       });
       onDataMutated?.();
     } catch (err) {
       setBanner({
         tone: 'err',
-        text: err instanceof Error ? err.message : 'Proposal submission failed',
+        text: err instanceof Error ? err.message : 'Offer submission failed.',
       });
     } finally {
       setSubmittingProp(false);
@@ -400,14 +489,14 @@ export function BrokerWorkspace({ market, onDataMutated }: BrokerWorkspaceProps)
         await loadBrokerFeed(selectedBrokerId);
         setBanner({
           tone: 'warn',
-          text: `ANTI-LEAKAGE GUARDIAN TRIGGERED: Contact details redacted (${res.message.redactionReason ?? 'poaching attempt'}). Compliance strike logged and Broker Merit Score penalized!`,
+          text: `Anti-Leakage Guard triggered: direct contact redacted (${res.message.redactionReason ?? 'off-platform contact attempt'}). Compliance strike logged and Merit Score penalized.`,
         });
       }
       onDataMutated?.();
     } catch (err) {
       setBanner({
         tone: 'err',
-        text: err instanceof Error ? err.message : 'Failed to send broker message',
+        text: err instanceof Error ? err.message : 'Failed to send message.',
       });
     } finally {
       setSendingChat(false);
@@ -417,23 +506,49 @@ export function BrokerWorkspace({ market, onDataMutated }: BrokerWorkspaceProps)
   const handleBrokerRedial = async () => {
     if (!activeSession) return;
     setRedialing(true);
-    setCallResult(null);
+    setCallReceipt(null);
     try {
       const res = await api.placeMaskedCall(activeSession.id, { callerRole: 'broker' });
-      setCallResult({ kind: 'connected', data: res });
+      setCallReceipt({ kind: 'connected', data: res });
+      setCallSheet({
+        open: true,
+        connected: true,
+        title: activeSession.blindBuyerId,
+        subtitle: `Shielded Buyer Line (${activeSession.id})`,
+        proxyDid: res.proxyDid,
+        whisper: res.whisper,
+        latencyMs: res.latencyMs,
+      });
     } catch (err) {
       if (err instanceof ApiError) {
-        setCallResult({
+        const isBurned = err.status === 410 || err.code === 'BRIDGE_BURNED';
+        setCallReceipt({
           kind: 'rejected',
           status: err.status,
-          code: err.code,
+          code: err.code ?? (isBurned ? 'BRIDGE_BURNED' : undefined),
           error: err.message,
         });
+        setCallSheet({
+          open: true,
+          connected: false,
+          title: activeSession.blindBuyerId,
+          subtitle: isBurned
+            ? 'HTTP 410 Session Expired — Bridge Severed'
+            : `Carrier Blocked (HTTP ${err.status})`,
+          proxyDid: activeSession.proxyDid,
+          errorCode: err.code ?? (isBurned ? 'BRIDGE_BURNED' : 'CALL_BLOCKED'),
+          errorMessage: err.message,
+        });
       } else {
-        setCallResult({
-          kind: 'rejected',
-          status: 500,
-          error: err instanceof Error ? err.message : 'Call failed',
+        const msg = err instanceof Error ? err.message : 'Unable to reach masked switchboard.';
+        setCallReceipt({ kind: 'rejected', status: 500, error: msg });
+        setCallSheet({
+          open: true,
+          connected: false,
+          title: activeSession.blindBuyerId,
+          subtitle: 'Masked Call Failed',
+          proxyDid: activeSession.proxyDid,
+          errorMessage: msg,
         });
       }
     } finally {
@@ -455,14 +570,14 @@ export function BrokerWorkspace({ market, onDataMutated }: BrokerWorkspaceProps)
       setBanner({
         tone: 'ok',
         text: res.holdReleased
-          ? `Broker arrival verified for ${res.viewing.projectName}. Viewing completed and buyer Silver hold released.`
-          : `Broker arrival verified for ${res.viewing.projectName}.`,
+          ? `Advisor arrival verified for ${res.viewing.projectName}. Viewing completed and buyer Silver hold released.`
+          : `Advisor arrival verified for ${res.viewing.projectName}.`,
       });
       onDataMutated?.();
     } catch (err) {
       setBanner({
         tone: 'err',
-        text: err instanceof Error ? err.message : 'Broker check-in failed',
+        text: err instanceof Error ? err.message : 'Advisor QR check-in failed.',
       });
     } finally {
       setCheckingInBroker(false);
@@ -481,21 +596,23 @@ export function BrokerWorkspace({ market, onDataMutated }: BrokerWorkspaceProps)
           clearRequirements: reviewClearReq,
           respectful: reviewRespectful,
         },
-        comment: reviewComment.trim() || 'Well-prepared buyer with realistic budget band and punctual viewing.',
+        comment:
+          reviewComment.trim() ||
+          'Well-prepared buyer with realistic budget band and punctual viewing.',
       });
       setSessionReview(res.review);
       setReviewComment('');
       setBanner({
         tone: 'ok',
         text: res.review.revealed
-          ? 'Both sides submitted — Double-Blind Review mutually unlocked!'
-          : 'Broker review sealed until buyer submits their rating.',
+          ? 'Both parties submitted — Double-Blind Review mutually revealed.'
+          : 'Advisor review sealed privately until the buyer submits their rating.',
       });
       onDataMutated?.();
     } catch (err) {
       setBanner({
         tone: 'err',
-        text: err instanceof Error ? err.message : 'Failed to submit broker review',
+        text: err instanceof Error ? err.message : 'Failed to submit advisor review.',
       });
     } finally {
       setSubmittingReview(false);
@@ -504,117 +621,253 @@ export function BrokerWorkspace({ market, onDataMutated }: BrokerWorkspaceProps)
 
   return (
     <div className="space-y-6">
-      {banner && (
-        <div
-          role="status"
-          className={`flex items-start justify-between gap-3 rounded-lg border px-4 py-3 text-sm animate-veil-reveal ${
-            banner.tone === 'ok'
-              ? 'border-[#1B4A3B] bg-[#0D261F]/80 text-[#BCECD9]'
-              : banner.tone === 'warn'
-                ? 'border-[#523B18] bg-[#291F0F]/80 text-[#F4D08B]'
-                : 'border-[#5C1F25] bg-[#2B1215]/80 text-[#F7B0B3]'
-          }`}
-        >
-          <span className="leading-relaxed">{banner.text}</span>
-          <button
-            type="button"
-            onClick={() => setBanner(null)}
-            className="shrink-0 rounded p-0.5 text-current/70 hover:bg-white/5 hover:text-current"
-            aria-label="Dismiss notification"
+      {/* Floating Status Banner */}
+      <AnimatePresence>
+        {banner && (
+          <motion.div
+            initial={{ opacity: 0, y: -10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+            transition={{ duration: 0.25, ease: EASE_APPLE }}
+            role="status"
+            className={`flex items-start justify-between gap-3 rounded-2xl px-4 py-3.5 text-sm shadow-ios-sm ring-1 ring-inset ${
+              banner.tone === 'ok'
+                ? 'bg-[#ECFDF5] text-[#0B6E4B] ring-[#0E8A5F]/20'
+                : banner.tone === 'warn'
+                  ? 'bg-[#FFFBEB] text-[#8A631D] ring-[#B68938]/25'
+                  : 'bg-[#FEF2F2] text-[#991B1B] ring-[#D92D20]/20'
+            }`}
           >
-            <X className="h-4 w-4" />
-          </button>
+            <span className="leading-relaxed">{banner.text}</span>
+            <button
+              type="button"
+              onClick={() => setBanner(null)}
+              aria-label="Dismiss notification"
+              className="shrink-0 rounded-full p-1 text-current/70 transition-colors hover:bg-black/[0.06] hover:text-current"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Top Advisor Switcher Bar */}
+      <section className="ios-card overflow-hidden rounded-[26px]">
+        <div className="p-5 sm:p-6">
+          <div className="flex flex-col gap-5 xl:flex-row xl:items-center xl:justify-between">
+            {/* Left: Avatar Initials Pill + Selector + License */}
+            <div className="flex flex-wrap items-center gap-3.5">
+              <div
+                aria-hidden="true"
+                className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-full text-sm font-semibold shadow-ios-sm ${
+                  activeBroker?.tier === 'elite'
+                    ? 'bg-[#141517] text-[#F6E3B4]'
+                    : 'bg-[#F4F2ED] text-[#141517] ring-1 ring-inset ring-black/[0.08]'
+                }`}
+              >
+                {activeBroker ? getInitials(activeBroker.name) : 'AD'}
+              </div>
+
+              <div className="min-w-0 flex-1 sm:flex-none">
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative">
+                    <label htmlFor="broker-selector" className="sr-only">
+                      Switch active licensed advisor
+                    </label>
+                    <select
+                      id="broker-selector"
+                      value={selectedBrokerId}
+                      onChange={(e) => setSelectedBrokerId(e.target.value)}
+                      className="appearance-none rounded-full bg-[#F4F2ED] py-1.5 pl-3.5 pr-9 text-sm font-semibold text-[#141517] ring-1 ring-inset ring-black/[0.06] transition-colors hover:bg-[#ECEAE3] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#141517]/20"
+                    >
+                      {brokers.map((b) => (
+                        <option key={b.id} value={b.id}>
+                          {b.name} — {b.agencyName}
+                        </option>
+                      ))}
+                    </select>
+                    <ChevronDown
+                      aria-hidden="true"
+                      className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#686C74]"
+                    />
+                  </div>
+
+                  {activeBroker && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-[#0E8A5F]/10 px-2.5 py-1 text-xs font-medium tabular-nums text-[#0B6E4B] ring-1 ring-inset ring-[#0E8A5F]/20">
+                      <BadgeCheck className="h-3.5 w-3.5 text-[#0E8A5F]" />
+                      {formatAuthorityLabel(activeBroker.licenseAuthority)}{' '}
+                      {activeBroker.licenseNumber}
+                    </span>
+                  )}
+                </div>
+
+                {activeBroker && (
+                  <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[#686C74]">
+                    <span>{activeBroker.agencyName}</span>
+                    <span className="tabular-nums">Accuracy {activeBroker.accuracyRate}%</span>
+                    <span className="tabular-nums">SLA {activeBroker.responseSlaMinutes}m</span>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Right: Merit Ring, Tier Badge, Compliance Strikes & Join Sheet Trigger */}
+            <div className="flex flex-wrap items-center gap-3 sm:gap-4">
+              {activeBroker && (
+                <>
+                  <MeritScoreRing score={activeBroker.meritScore} tier={activeBroker.tier} />
+                  <BrokerTierBadge tier={activeBroker.tier} />
+                  <div
+                    className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold tabular-nums ring-1 ring-inset ${
+                      activeBroker.complianceStrikes > 0
+                        ? 'bg-[#FEF2F2] text-[#B42318] ring-[#D92D20]/25'
+                        : 'bg-[#0E8A5F]/10 text-[#0B6E4B] ring-[#0E8A5F]/20'
+                    }`}
+                  >
+                    <span>Strikes</span>
+                    <span>{activeBroker.complianceStrikes} / 5</span>
+                  </div>
+                </>
+              )}
+
+              <div className="flex items-center gap-2">
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.94 }}
+                  onClick={() => {
+                    void loadBrokers();
+                    if (selectedBrokerId) void loadBrokerFeed(selectedBrokerId);
+                  }}
+                  disabled={loadingBrokers || loadingFeed}
+                  title="Refresh advisor studio"
+                  aria-label="Refresh advisor studio"
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-[#F4F2ED] text-[#4E525A] ring-1 ring-inset ring-black/[0.06] transition-colors hover:bg-[#EAE7DF] hover:text-[#141517] disabled:opacity-50"
+                >
+                  <RefreshCw
+                    className={`h-4 w-4 ${loadingBrokers || loadingFeed ? 'animate-spin' : ''}`}
+                  />
+                </motion.button>
+
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.97 }}
+                  onClick={() => setShowRegisterSheet((v) => !v)}
+                  className={`inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold transition-colors ${
+                    showRegisterSheet
+                      ? 'bg-[#F4F2ED] text-[#141517] ring-1 ring-inset ring-black/10'
+                      : 'bg-[#141517] text-white shadow-ios-sm hover:bg-[#25272C]'
+                  }`}
+                >
+                  {showRegisterSheet ? (
+                    <>
+                      <X className="h-3.5 w-3.5" />
+                      Close
+                    </>
+                  ) : (
+                    <>
+                      <Plus className="h-3.5 w-3.5" />
+                      Join as Licensed Advisor
+                    </>
+                  )}
+                </motion.button>
+              </div>
+            </div>
+          </div>
+
+          {/* Assigned Districts Strip */}
+          {activeBroker && activeBroker.districts.length > 0 && (
+            <div className="mt-4 flex flex-wrap items-center gap-1.5 border-t border-black/[0.05] pt-3.5">
+              <span className="mr-1 text-xs font-medium text-[#686C74]">Coverage:</span>
+              {activeBroker.districts.map((district) => (
+                <span
+                  key={district}
+                  className="rounded-full bg-[#F4F2ED] px-2.5 py-0.5 text-xs font-medium text-[#4E525A]"
+                >
+                  {district}
+                </span>
+              ))}
+            </div>
+          )}
+
+          {/* Suspended Warning */}
+          {activeBroker?.suspended && (
+            <div className="mt-4 flex items-center gap-2.5 rounded-2xl bg-[#FEF2F2] px-4 py-3 text-xs font-medium text-[#991B1B] ring-1 ring-inset ring-[#D92D20]/25">
+              <ShieldOff className="h-4 w-4 shrink-0 text-[#D92D20]" />
+              <span>
+                Advisor Account Suspended by Operations — demand brief access and offer submission
+                are temporarily restricted.
+              </span>
+            </div>
+          )}
         </div>
-      )}
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        {/* LEFT RAIL: Broker Persona & Merit Profile */}
-        <aside className="space-y-5 lg:col-span-4">
-          <section className="rounded-xl border border-[#222B36] bg-[#11161C] p-5">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-base font-semibold text-[#F2EFE9]">Verified Broker Persona</h2>
-              <button
-                type="button"
-                onClick={() => setShowRegisterForm((v) => !v)}
-                className="inline-flex items-center gap-1.5 rounded-md border border-[#283340] bg-[#171D25] px-2.5 py-1.5 text-xs font-medium text-[#E5E9EF] hover:border-[#39485A]"
-              >
-                <UserPlus className="h-3.5 w-3.5 text-[#D4AF6A]" />
-                {showRegisterForm ? 'Cancel' : 'Register'}
-              </button>
-            </div>
-
-            <div className="mt-3 flex items-center gap-2">
-              <label htmlFor="broker-selector" className="sr-only">
-                Select active broker
-              </label>
-              <select
-                id="broker-selector"
-                value={selectedBrokerId}
-                onChange={(e) => setSelectedBrokerId(e.target.value)}
-                className="w-full rounded-lg border border-[#26303D] bg-[#0D1116] px-3 py-2 text-sm text-[#F2EFE9]"
-              >
-                {brokers.map((b) => (
-                  <option key={b.id} value={b.id}>
-                    {b.name} — {b.tier.toUpperCase()} ({b.meritScore})
-                  </option>
-                ))}
-              </select>
-              <button
-                type="button"
-                onClick={() => {
-                  void loadBrokers();
-                  if (selectedBrokerId) void loadBrokerFeed(selectedBrokerId);
-                }}
-                disabled={loadingBrokers || loadingFeed}
-                className="rounded-lg border border-[#26303D] bg-[#0D1116] p-2 text-[#9CA6B4] hover:text-[#F2EFE9]"
-                title="Refresh broker console"
-              >
-                <RefreshCw className={`h-4 w-4 ${loadingBrokers || loadingFeed ? 'animate-spin' : ''}`} />
-              </button>
-            </div>
-
-            {showRegisterForm && (
-              <form
-                onSubmit={handleRegisterBroker}
-                className="mt-4 space-y-3 rounded-lg border border-[#283442] bg-[#0D1116] p-4 animate-veil-reveal"
-              >
-                <div className="text-xs font-semibold text-[#F2EFE9]">Register Licensed Broker</div>
-                <div>
-                  <label htmlFor="reg-name" className="block text-xs text-[#9CA6B4]">
-                    Broker Full Name
-                  </label>
-                  <input
-                    id="reg-name"
-                    required
-                    value={regName}
-                    onChange={(e) => setRegName(e.target.value)}
-                    placeholder={market === 'cairo' ? 'Omar Mansour' : 'Layla Al-Hashimi'}
-                    className="mt-1 w-full rounded-md border border-[#26303D] bg-[#11161C] px-3 py-1.5 text-sm text-[#F2EFE9]"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="reg-agency" className="block text-xs text-[#9CA6B4]">
-                    Brokerage Agency
-                  </label>
-                  <input
-                    id="reg-agency"
-                    required
-                    value={regAgency}
-                    onChange={(e) => setRegAgency(e.target.value)}
-                    placeholder={market === 'cairo' ? 'Nile Crest Advisory' : 'Emirates Prime Realty'}
-                    className="mt-1 w-full rounded-md border border-[#26303D] bg-[#11161C] px-3 py-1.5 text-sm text-[#F2EFE9]"
-                  />
-                </div>
-                <div className="grid grid-cols-2 gap-2.5">
+        {/* Collapsible "+ Join as Licensed Advisor" iOS Sheet */}
+        <AnimatePresence initial={false}>
+          {showRegisterSheet && (
+            <motion.div
+              initial={{ height: 0, opacity: 0 }}
+              animate={{ height: 'auto', opacity: 1 }}
+              exit={{ height: 0, opacity: 0 }}
+              transition={{ duration: 0.32, ease: EASE_APPLE }}
+              className="overflow-hidden border-t border-black/[0.06] bg-[#FAF9F6]"
+            >
+              <form onSubmit={handleRegisterBroker} className="p-5 sm:p-6">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <label htmlFor="reg-authority" className="block text-xs text-[#9CA6B4]">
-                      Authority
+                    <h2 className="font-editorial text-xl font-medium text-[#141517]">
+                      Join as a Licensed Advisor
+                    </h2>
+                    <p className="mt-0.5 text-xs text-[#686C74]">
+                      Instant credential format verification for GOEIC (Egypt), DLD RERA (Dubai),
+                      and REGA FAL (KSA).
+                    </p>
+                  </div>
+                </div>
+
+                <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
+                  <div>
+                    <label htmlFor="reg-name" className="block text-xs font-medium text-[#4E525A]">
+                      Advisor Full Name
+                    </label>
+                    <input
+                      id="reg-name"
+                      required
+                      value={regName}
+                      onChange={(e) => setRegName(e.target.value)}
+                      placeholder={market === 'cairo' ? 'Omar Mansour' : 'Layla Al-Hashimi'}
+                      className={INPUT_CLASS}
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="reg-agency"
+                      className="block text-xs font-medium text-[#4E525A]"
+                    >
+                      Brokerage Agency
+                    </label>
+                    <input
+                      id="reg-agency"
+                      required
+                      value={regAgency}
+                      onChange={(e) => setRegAgency(e.target.value)}
+                      placeholder={
+                        market === 'cairo' ? 'Nile Crest Advisory' : 'Emirates Prime Realty'
+                      }
+                      className={INPUT_CLASS}
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="reg-authority"
+                      className="block text-xs font-medium text-[#4E525A]"
+                    >
+                      Regulatory Authority
                     </label>
                     <select
                       id="reg-authority"
                       value={regAuthority}
                       onChange={(e) => setRegAuthority(e.target.value as LicenseAuthority)}
-                      className="mt-1 w-full rounded-md border border-[#26303D] bg-[#11161C] px-2.5 py-1.5 text-xs text-[#F2EFE9]"
+                      className={INPUT_CLASS}
                     >
                       <option value="GOEIC">GOEIC (Egypt)</option>
                       <option value="DLD_RERA">DLD_RERA (Dubai)</option>
@@ -622,7 +875,7 @@ export function BrokerWorkspace({ market, onDataMutated }: BrokerWorkspaceProps)
                     </select>
                   </div>
                   <div>
-                    <label htmlFor="reg-lic" className="block text-xs text-[#9CA6B4]">
+                    <label htmlFor="reg-lic" className="block text-xs font-medium text-[#4E525A]">
                       License Number
                     </label>
                     <input
@@ -630,751 +883,909 @@ export function BrokerWorkspace({ market, onDataMutated }: BrokerWorkspaceProps)
                       required
                       value={regLicenseNumber}
                       onChange={(e) => setRegLicenseNumber(e.target.value)}
-                      className="mt-1 w-full rounded-md border border-[#26303D] bg-[#11161C] px-2.5 py-1.5 font-mono text-xs text-[#F2EFE9]"
+                      className={`${INPUT_CLASS} tabular-nums`}
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="reg-dist" className="block text-xs font-medium text-[#4E525A]">
+                      Districts (comma-separated)
+                    </label>
+                    <input
+                      id="reg-dist"
+                      required
+                      value={regDistricts}
+                      onChange={(e) => setRegDistricts(e.target.value)}
+                      className={INPUT_CLASS}
                     />
                   </div>
                 </div>
-                <div>
-                  <label htmlFor="reg-dist" className="block text-xs text-[#9CA6B4]">
-                    Coverage Districts (comma-separated)
-                  </label>
-                  <input
-                    id="reg-dist"
-                    required
-                    value={regDistricts}
-                    onChange={(e) => setRegDistricts(e.target.value)}
-                    className="mt-1 w-full rounded-md border border-[#26303D] bg-[#11161C] px-3 py-1.5 text-xs text-[#F2EFE9]"
-                  />
+
+                <div className="mt-5 flex justify-end gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setShowRegisterSheet(false)}
+                    className="rounded-full bg-[#ECEAE3] px-4 py-2 text-xs font-semibold text-[#4E525A] transition-colors hover:bg-[#E2DFD6]"
+                  >
+                    Cancel
+                  </button>
+                  <motion.button
+                    type="submit"
+                    whileTap={{ scale: 0.98 }}
+                    disabled={registering}
+                    className="rounded-full bg-[#0E8A5F] px-5 py-2 text-xs font-semibold text-white shadow-ios-sm transition-opacity hover:opacity-95 disabled:opacity-50"
+                  >
+                    {registering ? 'Verifying Credentials...' : 'Verify License & Enter Studio'}
+                  </motion.button>
                 </div>
-                <button
-                  type="submit"
-                  disabled={registering}
-                  className="w-full rounded-lg bg-[#D4AF6A] px-3 py-2 text-xs font-semibold text-[#161108] hover:bg-[#E2BF7D] disabled:opacity-50"
-                >
-                  {registering ? 'Verifying License...' : 'Verify License & Join Merit Pool'}
-                </button>
               </form>
-            )}
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </section>
 
-            {activeBroker && (
-              <div className="mt-4 space-y-3 rounded-lg border border-[#1E2732] bg-[#0D1116] p-4">
-                {activeBroker.suspended && (
-                  <div className="flex items-center gap-2 rounded-md border border-[#5C1F25] bg-[#2B1215] px-3 py-2 text-xs font-medium text-[#FF9296]">
-                    <ShieldOff className="h-4 w-4 shrink-0 text-[#E5484D]" />
-                    <span>Broker Account Suspended — Feed & Proposals Restricted</span>
-                  </div>
+      {/* iOS Segmented View Switcher */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <nav
+          aria-label="Advisor studio sections"
+          className="inline-flex rounded-full bg-[#141517]/[0.055] p-1.5"
+        >
+          {(
+            [
+              {
+                key: 'feed' as const,
+                label: 'Verified Demand Feed',
+                count: briefs.length,
+                icon: Briefcase,
+              },
+              {
+                key: 'channels' as const,
+                label: 'Active Private Lines',
+                count: sessions.length,
+                icon: MessageSquare,
+              },
+            ]
+          ).map((item) => {
+            const Icon = item.icon;
+            const active = tab === item.key;
+            return (
+              <button
+                key={item.key}
+                type="button"
+                onClick={() => setTab(item.key)}
+                className={`relative inline-flex items-center gap-2 rounded-full px-4 py-2 text-xs font-semibold transition-colors sm:px-5 sm:text-sm ${
+                  active ? 'text-[#141517]' : 'text-[#5C6068] hover:text-[#141517]'
+                }`}
+              >
+                {active && (
+                  <motion.span
+                    layoutId="brokerViewPill"
+                    transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+                    className="absolute inset-0 rounded-full bg-white shadow-ios-sm"
+                  />
                 )}
+                <Icon
+                  className={`relative z-10 h-4 w-4 ${active ? 'text-[#0E8A5F]' : ''}`}
+                />
+                <span className="relative z-10">{item.label}</span>
+                <span
+                  className={`relative z-10 rounded-full px-2 py-0.5 text-[11px] tabular-nums ${
+                    active
+                      ? 'bg-[#141517]/[0.06] text-[#141517]'
+                      : 'bg-black/[0.05] text-[#686C74]'
+                  }`}
+                >
+                  {item.count}
+                </span>
+              </button>
+            );
+          })}
+        </nav>
 
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <div className="text-base font-semibold text-[#F2EFE9]">{activeBroker.name}</div>
-                    <div className="text-xs text-[#9CA6B4]">{activeBroker.agencyName}</div>
-                  </div>
-                  <BrokerTierBadge tier={activeBroker.tier} />
-                </div>
+        <div className="inline-flex items-center gap-1.5 rounded-full bg-[#0E8A5F]/10 px-3.5 py-1.5 text-xs font-semibold text-[#0B6E4B] ring-1 ring-inset ring-[#0E8A5F]/20">
+          <ShieldCheck className="h-3.5 w-3.5 text-[#0E8A5F]" />
+          Zero Buyer PII Exposed
+        </div>
+      </div>
 
-                <div className="flex flex-wrap items-center gap-2 text-xs">
-                  <span className="inline-flex items-center gap-1 rounded border border-[#1B4A3B] bg-[#0D261F] px-2 py-0.5 font-mono text-[11px] text-[#7BE3BC]">
-                    <BadgeCheck className="h-3.5 w-3.5 text-[#18A874]" />
-                    {activeBroker.licenseAuthority} {activeBroker.licenseNumber}
-                  </span>
-                </div>
-
-                <dl className="grid grid-cols-2 gap-3 border-t border-[#1D2530] pt-3">
-                  <div>
-                    <dt className="text-[11px] text-[#7F8B9B]">Merit Score</dt>
-                    <dd className="mt-0.5 font-mono text-lg font-semibold tabular-nums text-[#F2EFE9]">
-                      {activeBroker.meritScore}
-                      <span className="text-xs font-normal text-[#7F8B9B]">/100</span>
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-[11px] text-[#7F8B9B]">Quote Accuracy</dt>
-                    <dd className="mt-0.5 font-mono text-lg font-semibold tabular-nums text-[#53D8A8]">
-                      {activeBroker.accuracyRate}%
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-[11px] text-[#7F8B9B]">Response SLA</dt>
-                    <dd className="mt-0.5 font-mono text-sm text-[#D6DCE5]">
-                      {activeBroker.responseSlaMinutes} min
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-[11px] text-[#7F8B9B]">Compliance Strikes</dt>
-                    <dd
-                      className={`mt-0.5 font-mono text-sm font-semibold ${
-                        activeBroker.complianceStrikes > 0 ? 'text-[#F58A8E]' : 'text-[#53D8A8]'
-                      }`}
-                    >
-                      {activeBroker.complianceStrikes} / 5
-                    </dd>
-                  </div>
-                </dl>
-
-                <div className="border-t border-[#1D2530] pt-3">
-                  <div className="text-[11px] text-[#7F8B9B]">Assigned Districts</div>
-                  <div className="mt-1.5 flex flex-wrap gap-1.5">
-                    {activeBroker.districts.map((d) => (
-                      <span
-                        key={d}
-                        className="rounded border border-[#242E3B] bg-[#131921] px-2 py-0.5 text-[11px] text-[#B8C2CF]"
-                      >
-                        {d}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            )}
-          </section>
-
-          {/* Broker Active Masked Sessions Sidebar */}
-          <section className="rounded-xl border border-[#222B36] bg-[#11161C] p-5">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-[#F2EFE9]">Masked Buyer Channels</h3>
-              <span className="font-mono text-xs text-[#7F8B9B]">{sessions.length}</span>
-            </div>
-
-            <div className="mt-3 space-y-2">
-              {sessions.length === 0 ? (
-                <p className="text-xs text-[#7F8B9B]">
-                  No active buyer channels yet. Submit a proposal and open a channel from the Buyer Workspace.
-                </p>
-              ) : (
-                sessions.map((sess) => {
-                  const isSel = sess.id === selectedSessionId && tab === 'channels';
-                  return (
-                    <button
-                      key={sess.id}
-                      type="button"
-                      onClick={() => {
-                        setSelectedSessionId(sess.id);
-                        setTab('channels');
-                      }}
-                      className={`w-full rounded-lg border p-3 text-left transition-colors ${
-                        isSel
-                          ? 'border-[#18A874] bg-[#0D261F]/40'
-                          : 'border-[#1E2732] bg-[#0D1116] hover:border-[#324052]'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-mono text-xs font-semibold text-[#F2EFE9]">
-                          {sess.blindBuyerId}
-                        </span>
-                        <SessionStatusBadge status={sess.status} />
-                      </div>
-                      <div className="mt-1 flex items-center justify-between font-mono text-[11px] text-[#8A95A5]">
-                        <span>{sess.proxyDid}</span>
-                        <span>{sess.id}</span>
-                      </div>
-                    </button>
-                  );
-                })
-              )}
-            </div>
-          </section>
-        </aside>
-
-        {/* RIGHT STAGE: Blind Demand Feed + Proposal Form OR Broker Masked Channel */}
-        <div className="space-y-5 lg:col-span-8">
-          <nav
-            aria-label="Broker console sections"
-            className="grid grid-cols-2 gap-2 rounded-xl border border-[#222B36] bg-[#11161C] p-1.5"
+      {/* Main Stage */}
+      <AnimatePresence mode="wait">
+        {tab === 'feed' ? (
+          <motion.div
+            key="broker-tab-feed"
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            transition={{ duration: 0.25, ease: EASE_APPLE }}
+            className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12"
           >
-            <button
-              type="button"
-              onClick={() => setTab('feed')}
-              className={`flex items-center justify-center gap-2 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors ${
-                tab === 'feed'
-                  ? 'bg-[#1A222C] text-[#F2EFE9]'
-                  : 'text-[#8A95A5] hover:text-[#D3DBE6]'
-              }`}
-            >
-              <Briefcase className="h-4 w-4 text-[#D4AF6A]" />
-              Blind Demand Feed & Proposals ({briefs.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setTab('channels')}
-              className={`flex items-center justify-center gap-2 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors ${
-                tab === 'channels'
-                  ? 'bg-[#1A222C] text-[#F2EFE9]'
-                  : 'text-[#8A95A5] hover:text-[#D3DBE6]'
-              }`}
-            >
-              <MessageSquare className="h-4 w-4 text-[#18A874]" />
-              Masked Chat & Redial Tester ({sessions.length})
-            </button>
-          </nav>
-
-          {tab === 'feed' && (
-            <div className="space-y-5">
-              {/* Zero-PII Demand Feed */}
-              <section className="rounded-xl border border-[#222B36] bg-[#11161C] p-5">
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div>
-                    <h2 className="text-lg font-semibold text-[#F2EFE9]">Tiered Blind Demand Feed</h2>
-                    <p className="mt-0.5 text-xs text-[#9CA6B4]">
-                      Zero buyer PII displayed. Compete strictly on verified inventory, honest price per sqm, and clear terms.
+            {/* LEFT: Spacious Editorial Brief Cards + Submitted Proposals */}
+            <div className="space-y-6 lg:col-span-7">
+              <div className="space-y-4">
+                {loadingFeed ? (
+                  <div className="ios-card rounded-[26px] p-12 text-center text-sm text-[#686C74]">
+                    Loading verified anonymous briefs...
+                  </div>
+                ) : briefs.length === 0 ? (
+                  <div className="ios-card rounded-[26px] p-12 text-center">
+                    <p className="font-editorial text-xl font-medium text-[#141517]">
+                      No matching briefs in {market === 'cairo' ? 'Cairo' : 'Dubai'} yet
+                    </p>
+                    <p className="mt-1.5 text-sm text-[#686C74]">
+                      Publish a buyer requirement from the Buyer workspace to see it stream here
+                      with zero personal details.
                     </p>
                   </div>
-                  <span className="inline-flex items-center gap-1.5 rounded-md border border-[#1B4A3B] bg-[#0D261F] px-2.5 py-1 text-xs font-medium text-[#7BE3BC]">
-                    <ShieldCheck className="h-3.5 w-3.5 text-[#18A874]" />
-                    Zero Phone / Name Access
-                  </span>
-                </div>
-
-                <div className="mt-4 space-y-3">
-                  {loadingFeed ? (
-                    <p className="py-8 text-center text-xs text-[#8A95A5]">Loading anonymous briefs...</p>
-                  ) : briefs.length === 0 ? (
-                    <p className="py-8 text-center text-xs text-[#8A95A5]">
-                      No tier-matched briefs available in {market} yet. Publish one from the Buyer App.
-                    </p>
-                  ) : (
-                    briefs.map((brief) => {
-                      const isTarget = brief.id === targetBriefId;
-                      return (
-                        <div
-                          key={brief.id}
-                          onClick={() => setTargetBriefId(brief.id)}
-                          role="button"
-                          tabIndex={0}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter' || e.key === ' ') {
-                              e.preventDefault();
-                              setTargetBriefId(brief.id);
-                            }
-                          }}
-                          className={`cursor-pointer rounded-xl border p-4 transition-colors ${
-                            isTarget
-                              ? 'border-[#D4AF6A] bg-[#171510]'
-                              : 'border-[#1E2732] bg-[#0D1116] hover:border-[#324052]'
-                          }`}
-                        >
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex flex-wrap items-center gap-2.5">
-                              <span className="font-mono text-sm font-semibold text-[#F2EFE9]">
-                                {brief.blindBuyerId}
-                              </span>
-                              <IntentTierBadge tier={brief.intentTier} />
-                              <span className="rounded border border-[#242E3B] bg-[#131921] px-2 py-0.5 font-mono text-[11px] text-[#B8C2CF]">
-                                Trust {brief.buyerTrustScore}/100
-                              </span>
-                              <span className="rounded border border-[#242E3B] bg-[#131921] px-2 py-0.5 font-mono text-[11px] text-[#7BE3BC]">
-                                Clarity {brief.clarityScore}/100
-                              </span>
-                            </div>
-                            <span className="font-mono text-xs text-[#8A95A5]">{brief.id}</span>
+                ) : (
+                  briefs.map((brief, idx) => {
+                    const isTarget = brief.id === targetBriefId;
+                    return (
+                      <motion.article
+                        key={brief.id}
+                        initial={{ opacity: 0, y: 12 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{ duration: 0.34, delay: idx * 0.04, ease: EASE_APPLE }}
+                        onClick={() => setTargetBriefId(brief.id)}
+                        className={`ios-card cursor-pointer rounded-[26px] p-5 transition-all sm:p-6 ${
+                          isTarget
+                            ? 'ring-2 ring-[#141517] shadow-ios-md'
+                            : 'hover:shadow-ios-md'
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2.5">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="rounded-full bg-[#141517] px-3 py-1 text-xs font-semibold tabular-nums text-white">
+                              {brief.blindBuyerId}
+                            </span>
+                            <IntentTierBadge tier={brief.intentTier} />
+                            <span className="rounded-full bg-[#F4F2ED] px-2.5 py-1 text-xs font-medium tabular-nums text-[#4E525A]">
+                              Clarity {brief.clarityScore}/100
+                            </span>
+                            <span className="rounded-full bg-[#F4F2ED] px-2.5 py-1 text-xs font-medium tabular-nums text-[#4E525A]">
+                              Trust {brief.buyerTrustScore}
+                            </span>
                           </div>
+                          <span className="text-xs font-medium tabular-nums text-[#686C74]">
+                            {brief.id}
+                          </span>
+                        </div>
 
-                          <div className="mt-3 grid grid-cols-2 gap-3 text-xs sm:grid-cols-4">
-                            <div>
-                              <div className="text-[#7F8B9B]">Requirement</div>
-                              <div className="mt-0.5 font-medium text-[#F2EFE9]">
-                                {brief.unitType} — {brief.district}
-                              </div>
+                        <h3 className="font-editorial mt-4 text-2xl font-medium tracking-tight text-[#141517]">
+                          {brief.unitType} in {brief.district}
+                        </h3>
+
+                        <div className="ios-inset mt-4 grid grid-cols-1 gap-3 rounded-2xl p-4 sm:grid-cols-3">
+                          <div>
+                            <div className="text-[11px] font-medium text-[#686C74]">
+                              Budget Range
                             </div>
-                            <div>
-                              <div className="text-[#7F8B9B]">Budget Band</div>
-                              <div className="mt-0.5 font-mono font-medium tabular-nums text-[#E5C687]">
-                                {formatMoney(brief.budgetMin, brief.currency)} – {formatMoney(brief.budgetMax, brief.currency)}
-                              </div>
-                            </div>
-                            <div>
-                              <div className="text-[#7F8B9B]">Down Payment</div>
-                              <div className="mt-0.5 font-mono text-[#E5E9EF]">
-                                {formatMoney(brief.downPayment, brief.currency)}
-                              </div>
-                            </div>
-                            <div>
-                              <div className="text-[#7F8B9B]">Payment & Horizon</div>
-                              <div className="mt-0.5 text-[#D2DAE4]">
-                                {formatPaymentMode(brief.paymentMode)} ({brief.timelineDays}d)
-                              </div>
+                            <div className="mt-1 text-sm font-semibold tabular-nums text-[#141517]">
+                              {formatMoney(brief.budgetMin, brief.currency)} –{' '}
+                              {formatMoney(brief.budgetMax, brief.currency)}
                             </div>
                           </div>
+                          <div>
+                            <div className="text-[11px] font-medium text-[#686C74]">
+                              Down Payment
+                            </div>
+                            <div className="mt-1 text-sm font-semibold tabular-nums text-[#141517]">
+                              {formatMoney(brief.downPayment, brief.currency)}
+                            </div>
+                          </div>
+                          <div>
+                            <div className="text-[11px] font-medium text-[#686C74]">
+                              Terms &amp; Timeline
+                            </div>
+                            <div className="mt-1 text-sm font-medium text-[#141517]">
+                              {formatPaymentMode(brief.paymentMode)} ({brief.timelineDays}d)
+                            </div>
+                          </div>
+                        </div>
 
-                          {brief.financialBadge && (
-                            <div className="mt-2.5 text-xs text-[#E5C687]">{brief.financialBadge}</div>
-                          )}
-                          {brief.notes && (
-                            <p dir="auto" className="mt-2 text-xs text-[#9CA6B4]">
-                              Brief note: “{brief.notes}”
-                            </p>
+                        {brief.financialBadge && (
+                          <div className="mt-3.5 inline-flex items-center gap-1.5 rounded-full bg-[#B68938]/12 px-3 py-1 text-xs font-semibold text-[#8A631D] ring-1 ring-inset ring-[#B68938]/25">
+                            {brief.financialBadge}
+                          </div>
+                        )}
+
+                        {brief.notes && (
+                          <p
+                            dir="auto"
+                            className="mt-3 text-sm leading-relaxed text-[#52565E]"
+                          >
+                            &ldquo;{brief.notes}&rdquo;
+                          </p>
+                        )}
+
+                        <div className="mt-4 flex items-center justify-between gap-3 border-t border-black/[0.05] pt-3.5">
+                          <span className="text-xs text-[#686C74]">
+                            Phone &amp; identity sealed in Vault
+                          </span>
+                          <motion.button
+                            type="button"
+                            whileTap={{ scale: 0.97 }}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleSelectBriefForOffer(brief.id);
+                            }}
+                            className={`inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-semibold transition-colors ${
+                              isTarget
+                                ? 'bg-[#0E8A5F] text-white shadow-ios-sm'
+                                : 'bg-[#141517]/[0.06] text-[#141517] hover:bg-[#141517] hover:text-white'
+                            }`}
+                          >
+                            <FilePlus2 className="h-3.5 w-3.5" />
+                            {isTarget ? 'Selected for Offer' : 'Send Offer'}
+                          </motion.button>
+                        </div>
+                      </motion.article>
+                    );
+                  })
+                )}
+              </div>
+
+              {/* Recent Offers Sent */}
+              {proposals.length > 0 && (
+                <section className="ios-card rounded-[26px] p-5 sm:p-6">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="font-editorial text-xl font-medium text-[#141517]">
+                      Your Recent Offers
+                    </h3>
+                    <span className="rounded-full bg-[#F4F2ED] px-2.5 py-0.5 text-xs font-semibold tabular-nums text-[#4E525A]">
+                      {proposals.length}
+                    </span>
+                  </div>
+
+                  <div className="mt-4 divide-y divide-black/[0.05]">
+                    {proposals.map((p) => (
+                      <div
+                        key={p.id}
+                        className="flex flex-wrap items-center justify-between gap-3 py-3.5 first:pt-1 last:pb-0"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-sm font-semibold text-[#141517]">
+                            {p.projectName}
+                          </div>
+                          <div className="mt-0.5 text-xs text-[#686C74]">
+                            {p.unitType} ({p.areaSqm} sqm) — Brief{' '}
+                            <span className="tabular-nums">{p.briefId}</span>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-3">
+                          <span className="text-sm font-semibold tabular-nums text-[#141517]">
+                            {formatMoney(p.totalPrice, currency)}
+                          </span>
+                          {p.aiAudit.baitPriceFlag ? (
+                            <BaitFlagBadge />
+                          ) : (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-[#0E8A5F]/10 px-2.5 py-1 text-xs font-semibold text-[#0B6E4B]">
+                              <CheckCircle2 className="h-3 w-3" />
+                              Audit Clean
+                            </span>
                           )}
                         </div>
-                      );
-                    })
-                  )}
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              )}
+            </div>
+
+            {/* RIGHT: Sticky "Send Offer" Studio Panel */}
+            <section
+              ref={offerPanelRef}
+              className="ios-card rounded-[28px] p-5 sm:p-6 lg:sticky lg:top-24 lg:col-span-5"
+            >
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h2 className="font-editorial text-2xl font-medium tracking-tight text-[#141517]">
+                    Send Offer
+                  </h2>
+                  <p className="mt-1 text-xs text-[#686C74]">
+                    {selectedBrief ? (
+                      <>
+                        Delivering blindly to{' '}
+                        <span className="font-semibold tabular-nums text-[#141517]">
+                          {selectedBrief.blindBuyerId}
+                        </span>{' '}
+                        ({selectedBrief.id})
+                      </>
+                    ) : (
+                      'Select a verified brief from the feed to compose an offer.'
+                    )}
+                  </p>
                 </div>
-              </section>
+              </div>
 
-              {/* Structured Blind Proposal Composer */}
-              <section className="rounded-xl border border-[#222B36] bg-[#11161C] p-5 sm:p-6">
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div>
-                    <h3 className="text-base font-semibold text-[#F2EFE9]">Submit Structured Blind Proposal</h3>
-                    <p className="mt-0.5 text-xs text-[#9CA6B4]">
-                      Target brief:{' '}
-                      <span className="font-mono text-[#F2EFE9]">
-                        {selectedBrief ? `${selectedBrief.id} (${selectedBrief.blindBuyerId})` : 'Select a brief above'}
-                      </span>
-                    </p>
-                  </div>
+              {/* One-Tap Demo Presets */}
+              <div className="mt-4 flex flex-wrap gap-2">
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.97 }}
+                  onClick={applyRealisticPreset}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-[#0E8A5F]/10 px-3.5 py-1.5 text-xs font-semibold text-[#0B6E4B] ring-1 ring-inset ring-[#0E8A5F]/20 transition-colors hover:bg-[#0E8A5F]/15"
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  Fill Realistic Quote
+                </motion.button>
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.97 }}
+                  onClick={applyBaitPricePreset}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-[#D92D20]/10 px-3.5 py-1.5 text-xs font-semibold text-[#B42318] ring-1 ring-inset ring-[#D92D20]/20 transition-colors hover:bg-[#D92D20]/15"
+                >
+                  <AlertTriangle className="h-3.5 w-3.5" />
+                  Test Bait Price
+                </motion.button>
+              </div>
 
-                  <div className="flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      onClick={applyRealisticPreset}
-                      className="rounded-md border border-[#1B4A3B] bg-[#0D261F] px-3 py-1.5 text-xs font-medium text-[#7BE3BC] hover:bg-[#13362C]"
-                    >
-                      Fill Realistic Quote
-                    </button>
-                    <button
-                      type="button"
-                      onClick={applyBaitPricePreset}
-                      className="inline-flex items-center gap-1.5 rounded-md border border-[#6E232A] bg-[#2B1215] px-3 py-1.5 text-xs font-medium text-[#FF9296] hover:bg-[#3B171B]"
-                    >
-                      <AlertTriangle className="h-3.5 w-3.5" />
-                      Test Bait Price
-                    </button>
-                  </div>
+              <form onSubmit={handleSubmitProposal} className="mt-5 space-y-4">
+                <div>
+                  <label
+                    htmlFor="prop-project"
+                    className="block text-xs font-medium text-[#4E525A]"
+                  >
+                    Project Name
+                  </label>
+                  <input
+                    id="prop-project"
+                    required
+                    value={propProject}
+                    onChange={(e) => setPropProject(e.target.value)}
+                    className={INPUT_CLASS}
+                  />
                 </div>
 
-                <form onSubmit={handleSubmitProposal} className="mt-4 space-y-4">
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                    <div>
-                      <label htmlFor="prop-project" className="block text-xs text-[#9CA6B4]">
-                        Project Name
-                      </label>
-                      <input
-                        id="prop-project"
-                        required
-                        value={propProject}
-                        onChange={(e) => setPropProject(e.target.value)}
-                        className="mt-1 w-full rounded-lg border border-[#26303D] bg-[#0D1116] px-3 py-2 text-sm text-[#F2EFE9]"
-                      />
-                    </div>
-                    <div>
-                      <label htmlFor="prop-district" className="block text-xs text-[#9CA6B4]">
-                        District
-                      </label>
-                      <input
-                        id="prop-district"
-                        required
-                        value={propDistrict}
-                        onChange={(e) => setPropDistrict(e.target.value)}
-                        className="mt-1 w-full rounded-lg border border-[#26303D] bg-[#0D1116] px-3 py-2 text-sm text-[#F2EFE9]"
-                      />
-                    </div>
-                    <div>
-                      <label htmlFor="prop-unit" className="block text-xs text-[#9CA6B4]">
-                        Unit Type
-                      </label>
-                      <input
-                        id="prop-unit"
-                        required
-                        value={propUnitType}
-                        onChange={(e) => setPropUnitType(e.target.value)}
-                        className="mt-1 w-full rounded-lg border border-[#26303D] bg-[#0D1116] px-3 py-2 text-sm text-[#F2EFE9]"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-                    <div>
-                      <label htmlFor="prop-area" className="block text-xs text-[#9CA6B4]">
-                        Area (sqm)
-                      </label>
-                      <input
-                        id="prop-area"
-                        type="number"
-                        min={30}
-                        required
-                        value={propAreaSqm}
-                        onChange={(e) => setPropAreaSqm(Number(e.target.value))}
-                        className="mt-1 w-full rounded-lg border border-[#26303D] bg-[#0D1116] px-3 py-2 font-mono text-sm text-[#F2EFE9]"
-                      />
-                    </div>
-                    <div>
-                      <label htmlFor="prop-total" className="block text-xs text-[#9CA6B4]">
-                        Total Price ({currency})
-                      </label>
-                      <input
-                        id="prop-total"
-                        type="number"
-                        required
-                        value={propTotalPrice}
-                        onChange={(e) => setPropTotalPrice(Number(e.target.value))}
-                        className="mt-1 w-full rounded-lg border border-[#26303D] bg-[#0D1116] px-3 py-2 font-mono text-sm text-[#F2EFE9]"
-                      />
-                    </div>
-                    <div>
-                      <label htmlFor="prop-dp" className="block text-xs text-[#9CA6B4]">
-                        Down Payment ({currency})
-                      </label>
-                      <input
-                        id="prop-dp"
-                        type="number"
-                        required
-                        value={propDownPayment}
-                        onChange={(e) => setPropDownPayment(Number(e.target.value))}
-                        className="mt-1 w-full rounded-lg border border-[#26303D] bg-[#0D1116] px-3 py-2 font-mono text-sm text-[#F2EFE9]"
-                      />
-                    </div>
-                    <div>
-                      <label htmlFor="prop-years" className="block text-xs text-[#9CA6B4]">
-                        Installment Years
-                      </label>
-                      <input
-                        id="prop-years"
-                        type="number"
-                        min={0}
-                        max={25}
-                        required
-                        value={propYears}
-                        onChange={(e) => setPropYears(Number(e.target.value))}
-                        className="mt-1 w-full rounded-lg border border-[#26303D] bg-[#0D1116] px-3 py-2 font-mono text-sm text-[#F2EFE9]"
-                      />
-                    </div>
-                    <div>
-                      <label htmlFor="prop-maint" className="block text-xs text-[#9CA6B4]">
-                        Maintenance Fee (%)
-                      </label>
-                      <input
-                        id="prop-maint"
-                        type="number"
-                        step="0.5"
-                        min={0}
-                        max={25}
-                        required
-                        value={propMaintenancePct}
-                        onChange={(e) => setPropMaintenancePct(Number(e.target.value))}
-                        className="mt-1 w-full rounded-lg border border-[#26303D] bg-[#0D1116] px-3 py-2 font-mono text-sm text-[#F2EFE9]"
-                      />
-                    </div>
-                    <div>
-                      <label htmlFor="prop-delivery" className="block text-xs text-[#9CA6B4]">
-                        Delivery Year
-                      </label>
-                      <input
-                        id="prop-delivery"
-                        type="number"
-                        min={2025}
-                        max={2035}
-                        required
-                        value={propDeliveryYear}
-                        onChange={(e) => setPropDeliveryYear(Number(e.target.value))}
-                        className="mt-1 w-full rounded-lg border border-[#26303D] bg-[#0D1116] px-3 py-2 font-mono text-sm text-[#F2EFE9]"
-                      />
-                    </div>
-                  </div>
-
+                <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label htmlFor="prop-notes" className="block text-xs text-[#9CA6B4]">
-                      Proposal Notes (Scanned by Anti-Leakage Scrubber — phone numbers stripped)
+                    <label
+                      htmlFor="prop-district"
+                      className="block text-xs font-medium text-[#4E525A]"
+                    >
+                      District
                     </label>
-                    <textarea
-                      id="prop-notes"
-                      rows={2}
-                      dir="auto"
-                      value={propNotes}
-                      onChange={(e) => setPropNotes(e.target.value)}
-                      className="mt-1 w-full rounded-lg border border-[#26303D] bg-[#0D1116] px-3 py-2 text-sm text-[#F2EFE9]"
+                    <input
+                      id="prop-district"
+                      required
+                      value={propDistrict}
+                      onChange={(e) => setPropDistrict(e.target.value)}
+                      className={INPUT_CLASS}
                     />
                   </div>
-
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <span className="font-mono text-xs text-[#8A95A5]">
-                      Est. {formatExactMoney(propAreaSqm > 0 ? propTotalPrice / propAreaSqm : 0, currency)}/sqm
-                    </span>
-                    <button
-                      type="submit"
-                      disabled={submittingProp || !targetBriefId || activeBroker?.suspended}
-                      className="inline-flex items-center gap-2 rounded-lg bg-[#18A874] px-4 py-2.5 text-sm font-semibold text-[#071510] hover:bg-[#1EC086] disabled:opacity-50"
+                  <div>
+                    <label
+                      htmlFor="prop-unit"
+                      className="block text-xs font-medium text-[#4E525A]"
                     >
-                      <FilePlus2 className="h-4 w-4" />
-                      {submittingProp ? 'Running AI Audit...' : 'Submit Audited Blind Proposal'}
-                    </button>
+                      Unit Type
+                    </label>
+                    <input
+                      id="prop-unit"
+                      required
+                      value={propUnitType}
+                      onChange={(e) => setPropUnitType(e.target.value)}
+                      className={INPUT_CLASS}
+                    />
                   </div>
-                </form>
+                </div>
 
-                {/* Live AI Audit Output */}
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label
+                      htmlFor="prop-total"
+                      className="block text-xs font-medium text-[#4E525A]"
+                    >
+                      Total Price ({currency})
+                    </label>
+                    <input
+                      id="prop-total"
+                      type="number"
+                      required
+                      value={propTotalPrice}
+                      onChange={(e) => setPropTotalPrice(Number(e.target.value))}
+                      className={`${INPUT_CLASS} tabular-nums`}
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="prop-dp"
+                      className="block text-xs font-medium text-[#4E525A]"
+                    >
+                      Down Payment ({currency})
+                    </label>
+                    <input
+                      id="prop-dp"
+                      type="number"
+                      required
+                      value={propDownPayment}
+                      onChange={(e) => setPropDownPayment(Number(e.target.value))}
+                      className={`${INPUT_CLASS} tabular-nums`}
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                  <div>
+                    <label
+                      htmlFor="prop-area"
+                      className="block text-xs font-medium text-[#4E525A]"
+                    >
+                      Area (sqm)
+                    </label>
+                    <input
+                      id="prop-area"
+                      type="number"
+                      min={30}
+                      required
+                      value={propAreaSqm}
+                      onChange={(e) => setPropAreaSqm(Number(e.target.value))}
+                      className={`${INPUT_CLASS} tabular-nums`}
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="prop-years"
+                      className="block text-xs font-medium text-[#4E525A]"
+                    >
+                      Years
+                    </label>
+                    <input
+                      id="prop-years"
+                      type="number"
+                      min={0}
+                      max={25}
+                      required
+                      value={propYears}
+                      onChange={(e) => setPropYears(Number(e.target.value))}
+                      className={`${INPUT_CLASS} tabular-nums`}
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="prop-maint"
+                      className="block text-xs font-medium text-[#4E525A]"
+                    >
+                      Maint (%)
+                    </label>
+                    <input
+                      id="prop-maint"
+                      type="number"
+                      step="0.5"
+                      min={0}
+                      max={25}
+                      required
+                      value={propMaintenancePct}
+                      onChange={(e) => setPropMaintenancePct(Number(e.target.value))}
+                      className={`${INPUT_CLASS} tabular-nums`}
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="prop-delivery"
+                      className="block text-xs font-medium text-[#4E525A]"
+                    >
+                      Delivery
+                    </label>
+                    <input
+                      id="prop-delivery"
+                      type="number"
+                      min={2025}
+                      max={2035}
+                      required
+                      value={propDeliveryYear}
+                      onChange={(e) => setPropDeliveryYear(Number(e.target.value))}
+                      className={`${INPUT_CLASS} tabular-nums`}
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="prop-notes"
+                    className="block text-xs font-medium text-[#4E525A]"
+                  >
+                    Advisor Notes
+                  </label>
+                  <textarea
+                    id="prop-notes"
+                    rows={2}
+                    dir="auto"
+                    value={propNotes}
+                    onChange={(e) => setPropNotes(e.target.value)}
+                    className={INPUT_CLASS}
+                  />
+                  <p className="mt-1 text-[11px] text-[#686C74]">
+                    Scanned automatically by Anti-Leakage Guard — direct phone numbers are stripped.
+                  </p>
+                </div>
+
+                <div className="flex items-center justify-between gap-3 pt-1">
+                  <div className="text-xs text-[#686C74]">
+                    Est.{' '}
+                    <span className="font-semibold tabular-nums text-[#141517]">
+                      {formatExactMoney(propAreaSqm > 0 ? propTotalPrice / propAreaSqm : 0, currency)}
+                      /sqm
+                    </span>
+                  </div>
+                  <motion.button
+                    type="submit"
+                    whileTap={{ scale: 0.98 }}
+                    disabled={submittingProp || !targetBriefId || activeBroker?.suspended}
+                    className="inline-flex items-center gap-2 rounded-full bg-[#141517] px-5 py-2.5 text-sm font-semibold text-white shadow-ios-sm transition-colors hover:bg-[#24262B] disabled:opacity-45"
+                  >
+                    <FilePlus2 className="h-4 w-4" />
+                    {submittingProp ? 'Auditing Quote...' : 'Submit Audited Offer'}
+                  </motion.button>
+                </div>
+              </form>
+
+              {/* Live AI Proposal Auditor Feedback */}
+              <AnimatePresence>
                 {lastSubmittedProposal && (
-                  <div
-                    className={`mt-5 rounded-xl border p-4 animate-veil-reveal ${
+                  <motion.div
+                    initial={{ opacity: 0, y: 10 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -6 }}
+                    transition={{ duration: 0.3, ease: EASE_APPLE }}
+                    className={`mt-5 rounded-[22px] p-4 ring-1 ring-inset ${
                       lastSubmittedProposal.aiAudit.baitPriceFlag
-                        ? 'border-[#7A242B] bg-[#241013]'
-                        : 'border-[#1B4A3B] bg-[#0D261F]/60'
+                        ? 'bg-[#FEF2F2] ring-[#D92D20]/25'
+                        : 'bg-[#ECFDF5] ring-[#0E8A5F]/20'
                     }`}
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-sm font-semibold text-[#F2EFE9]">
-                        Live AI Proposal Auditor Verdict
+                      <span className="text-sm font-semibold text-[#141517]">
+                        AI Proposal Auditor Verdict
                       </span>
                       {lastSubmittedProposal.aiAudit.baitPriceFlag ? (
                         <BaitFlagBadge />
                       ) : (
-                        <span className="inline-flex items-center gap-1 rounded border border-[#1B4A3B] bg-[#0D261F] px-2 py-0.5 text-xs font-medium text-[#53D8A8]">
+                        <span className="inline-flex items-center gap-1 rounded-full bg-[#0E8A5F]/15 px-2.5 py-1 text-xs font-semibold text-[#0B6E4B]">
                           <CheckCircle2 className="h-3.5 w-3.5" />
                           Passed Audit
                         </span>
                       )}
                     </div>
-                    <p className="mt-2 text-xs leading-relaxed text-[#DCE2EA]">
+
+                    <p className="mt-2 text-xs leading-relaxed text-[#3E424A]">
                       {lastSubmittedProposal.aiAudit.summary}
                     </p>
-                    <div className="mt-3 grid grid-cols-3 gap-2 font-mono text-xs">
-                      <div className="rounded bg-black/25 px-2.5 py-2">
-                        <div className="text-[10px] text-[#9CA6B4]">Price/sqm</div>
-                        <div className="mt-0.5 text-[#F2EFE9]">
+
+                    <div className="mt-3 grid grid-cols-3 gap-2">
+                      <div className="rounded-xl bg-white/85 px-2.5 py-2 ring-1 ring-black/[0.05]">
+                        <div className="text-[10px] font-medium text-[#686C74]">Price / sqm</div>
+                        <div className="mt-0.5 text-xs font-semibold tabular-nums text-[#141517]">
                           {formatExactMoney(lastSubmittedProposal.aiAudit.pricePerSqm, currency)}
                         </div>
                       </div>
-                      <div className="rounded bg-black/25 px-2.5 py-2">
-                        <div className="text-[10px] text-[#9CA6B4]">District Median</div>
-                        <div className="mt-0.5 text-[#F2EFE9]">
-                          {formatExactMoney(lastSubmittedProposal.aiAudit.marketMedianPerSqm, currency)}
+                      <div className="rounded-xl bg-white/85 px-2.5 py-2 ring-1 ring-black/[0.05]">
+                        <div className="text-[10px] font-medium text-[#686C74]">District Median</div>
+                        <div className="mt-0.5 text-xs font-semibold tabular-nums text-[#141517]">
+                          {formatExactMoney(
+                            lastSubmittedProposal.aiAudit.marketMedianPerSqm,
+                            currency,
+                          )}
                         </div>
                       </div>
-                      <div className="rounded bg-black/25 px-2.5 py-2">
-                        <div className="text-[10px] text-[#9CA6B4]">Effective Outlay</div>
-                        <div className="mt-0.5 text-[#E5C687]">
-                          {formatMoney(lastSubmittedProposal.aiAudit.effectiveTotalOutlay, currency)}
+                      <div className="rounded-xl bg-white/85 px-2.5 py-2 ring-1 ring-black/[0.05]">
+                        <div className="text-[10px] font-medium text-[#686C74]">
+                          Effective Outlay
+                        </div>
+                        <div className="mt-0.5 text-xs font-semibold tabular-nums text-[#8A631D]">
+                          {formatMoney(
+                            lastSubmittedProposal.aiAudit.effectiveTotalOutlay,
+                            currency,
+                          )}
                         </div>
                       </div>
                     </div>
+
+                    {lastSubmissionRedacted && (
+                      <div className="mt-3 flex items-center gap-1.5 rounded-xl bg-[#FFFBEB] px-3 py-2 text-xs font-medium text-[#8A631D] ring-1 ring-inset ring-[#B68938]/25">
+                        <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-[#B68938]" />
+                        Contact info in notes was redacted (-8 Merit strike logged).
+                      </div>
+                    )}
+
                     {lastSubmittedProposal.aiAudit.warnings.length > 0 && (
-                      <ul className="mt-3 space-y-1 text-xs text-[#FFAEB1]">
+                      <ul className="mt-3 space-y-1 text-xs text-[#991B1B]">
                         {lastSubmittedProposal.aiAudit.warnings.map((w, i) => (
-                          <li key={i}>• {w}</li>
+                          <li key={i} className="leading-relaxed">
+                            • {w}
+                          </li>
                         ))}
                       </ul>
                     )}
-                  </div>
+                  </motion.div>
                 )}
+              </AnimatePresence>
+            </section>
+          </motion.div>
+        ) : (
+          <motion.div
+            key="broker-tab-channels"
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            transition={{ duration: 0.25, ease: EASE_APPLE }}
+            className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12"
+          >
+            {/* LEFT 4 COLS: Private Lines List */}
+            <aside className="ios-card rounded-[26px] p-4 sm:p-5 lg:col-span-4">
+              <div className="flex items-center justify-between gap-2 px-1">
+                <h2 className="font-editorial text-xl font-medium text-[#141517]">
+                  Private Lines
+                </h2>
+                <span className="rounded-full bg-[#F4F2ED] px-2.5 py-0.5 text-xs font-semibold tabular-nums text-[#4E525A]">
+                  {sessions.length}
+                </span>
+              </div>
 
-                {/* Broker's recent submitted proposals */}
-                {proposals.length > 0 && (
-                  <div className="mt-5 border-t border-[#1E2732] pt-4">
-                    <h4 className="text-xs font-semibold text-[#9CA6B4]">
-                      Your Submitted Proposals ({proposals.length})
-                    </h4>
-                    <div className="mt-2.5 space-y-2">
-                      {proposals.map((p) => (
-                        <div
-                          key={p.id}
-                          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#1E2732] bg-[#0D1116] px-3.5 py-2.5 text-xs"
-                        >
-                          <div>
-                            <span className="font-semibold text-[#F2EFE9]">{p.projectName}</span>
-                            <span className="ml-2 text-[#8A95A5]">
-                              {p.unitType} ({p.areaSqm} sqm) — Brief {p.briefId}
-                            </span>
-                          </div>
-                          <div className="flex items-center gap-2.5">
-                            <span className="font-mono text-[#E5C687]">
-                              {formatMoney(p.totalPrice, currency)}
-                            </span>
-                            {p.aiAudit.baitPriceFlag ? (
-                              <BaitFlagBadge />
-                            ) : (
-                              <span className="text-[#53D8A8]">Audit Clean</span>
-                            )}
-                          </div>
+              <div className="mt-3.5 space-y-2.5">
+                {sessions.length === 0 ? (
+                  <div className="ios-inset rounded-2xl p-5 text-center text-xs leading-relaxed text-[#686C74]">
+                    No active buyer lines yet. Send an offer from the Verified Demand Feed, then
+                    open a shielded channel from the Buyer view.
+                  </div>
+                ) : (
+                  sessions.map((sess) => {
+                    const isSel = sess.id === selectedSessionId;
+                    return (
+                      <motion.button
+                        key={sess.id}
+                        type="button"
+                        whileTap={{ scale: 0.99 }}
+                        onClick={() => setSelectedSessionId(sess.id)}
+                        className={`w-full rounded-[20px] p-3.5 text-left transition-all ${
+                          isSel
+                            ? 'bg-[#141517] text-white shadow-ios-md'
+                            : 'bg-[#F4F2ED] text-[#141517] ring-1 ring-inset ring-black/[0.05] hover:bg-[#ECE9E1]'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-sm font-semibold tabular-nums">
+                            {sess.blindBuyerId}
+                          </span>
+                          <SessionStatusBadge status={sess.status} />
                         </div>
-                      ))}
-                    </div>
-                  </div>
+                        <div
+                          className={`mt-2 flex items-center justify-between text-xs tabular-nums ${
+                            isSel ? 'text-white/70' : 'text-[#686C74]'
+                          }`}
+                        >
+                          <span>{sess.proxyDid}</span>
+                          <span>{sess.id}</span>
+                        </div>
+                      </motion.button>
+                    );
+                  })
                 )}
-              </section>
-            </div>
-          )}
+              </div>
+            </aside>
 
-          {tab === 'channels' && (
-            <div className="space-y-5">
+            {/* RIGHT 8 COLS: iMessage-Style Shielded Channel Studio */}
+            <div className="space-y-5 lg:col-span-8">
               {!activeSession ? (
-                <div className="rounded-xl border border-[#222B36] bg-[#11161C] p-8 text-center">
-                  <p className="text-sm font-medium text-[#D6DCE5]">No masked channel selected.</p>
-                  <p className="mt-1 text-xs text-[#8A95A5]">
-                    Choose a buyer channel from the left sidebar to test real-time anti-leakage scrubbing, burned-bridge redialing, or double-blind reviews.
+                <div className="ios-card rounded-[28px] p-12 text-center">
+                  <p className="font-editorial text-xl font-medium text-[#141517]">
+                    Select a private line
+                  </p>
+                  <p className="mt-1.5 text-sm text-[#686C74]">
+                    Choose a shielded buyer line on the left to test Arabic WhatsApp anti-leakage
+                    scrubbing, live masked calls, burned-bridge redials, QR viewing check-in, and
+                    double-blind reviews.
                   </p>
                 </div>
               ) : (
                 <>
-                  {/* Channel Header & Burned-Bridge Redial Tester */}
+                  {/* Channel Header & Masked Call / Redial Tester */}
                   <section
-                    className={`rounded-xl border p-5 ${
-                      activeSession.status === 'burned'
-                        ? 'border-[#5C1F25] bg-[#171012]'
-                        : 'border-[#222B36] bg-[#11161C]'
+                    className={`ios-card rounded-[26px] p-5 ${
+                      activeSession.status === 'burned' ? 'ring-1 ring-[#D92D20]/30' : ''
                     }`}
                   >
-                    <div className="flex flex-wrap items-start justify-between gap-4">
+                    <div className="flex flex-wrap items-center justify-between gap-4">
                       <div>
-                        <div className="flex items-center gap-2.5">
-                          <h2 className="font-mono text-lg font-semibold text-[#F2EFE9]">
+                        <div className="flex flex-wrap items-center gap-2.5">
+                          <h2 className="font-editorial text-2xl font-medium tabular-nums text-[#141517]">
                             {activeSession.blindBuyerId}
                           </h2>
                           <SessionStatusBadge status={activeSession.status} />
                         </div>
-                        <p className="mt-1 text-xs text-[#9CA6B4]">
-                          Assigned Local Proxy DID:{' '}
-                          <span className="font-mono text-[#F2EFE9]">{activeSession.proxyDid}</span> (Session{' '}
-                          <span className="font-mono">{activeSession.id}</span>)
+                        <p className="mt-1 text-xs text-[#686C74]">
+                          Local Switchboard Line:{' '}
+                          <span className="font-semibold tabular-nums text-[#141517]">
+                            {activeSession.proxyDid}
+                          </span>{' '}
+                          <span className="tabular-nums text-[#8B8F97]">({activeSession.id})</span>
                         </p>
                       </div>
 
                       <div className="flex flex-wrap items-center gap-2">
-                        <button
+                        <motion.button
                           type="button"
+                          whileTap={{ scale: 0.94 }}
                           onClick={() => void loadSessionDetail(activeSession.id)}
                           disabled={loadingSession}
-                          className="rounded-lg border border-[#26303D] bg-[#0D1116] p-2 text-[#9CA6B4] hover:text-[#F2EFE9]"
-                          title="Refresh session"
+                          title="Refresh private line"
+                          aria-label="Refresh private line"
+                          className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-[#F4F2ED] text-[#4E525A] ring-1 ring-inset ring-black/[0.06] transition-colors hover:bg-[#EAE7DF] hover:text-[#141517]"
                         >
-                          <RefreshCw className={`h-4 w-4 ${loadingSession ? 'animate-spin' : ''}`} />
-                        </button>
-                        <button
+                          <RefreshCw
+                            className={`h-4 w-4 ${loadingSession ? 'animate-spin' : ''}`}
+                          />
+                        </motion.button>
+
+                        <motion.button
                           type="button"
+                          whileTap={{ scale: 0.97 }}
                           onClick={() => void handleBrokerRedial()}
                           disabled={redialing}
-                          className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors ${
+                          className={`inline-flex items-center gap-2 rounded-full px-4 py-2.5 text-xs font-semibold shadow-ios-sm transition-colors disabled:opacity-50 ${
                             activeSession.status === 'burned'
-                              ? 'border border-[#7A242B] bg-[#2B1215] text-[#FF9296] hover:bg-[#3A171B]'
-                              : 'border border-[#2B4358] bg-[#13202D] text-[#B9DAF6] hover:bg-[#1B2E40]'
+                              ? 'bg-[#D92D20] text-white hover:bg-[#B42318]'
+                              : 'bg-[#0E8A5F] text-white hover:bg-[#0B734E]'
                           }`}
                         >
                           <PhoneCall className="h-3.5 w-3.5" />
                           {redialing
-                            ? 'Attempting Redial...'
+                            ? 'Dialing Switchboard...'
                             : activeSession.status === 'burned'
-                              ? 'Test Redial Burned Proxy'
-                              : 'Call Buyer via Proxy'}
-                        </button>
+                              ? 'Test Redial Burned Line'
+                              : 'Call via Masked Line'}
+                        </motion.button>
                       </div>
                     </div>
 
-                    {callResult && (
-                      <div
-                        className={`mt-4 rounded-lg border p-3.5 text-xs animate-veil-reveal ${
-                          callResult.kind === 'connected'
-                            ? 'border-[#1B4A3B] bg-[#0D261F]/80 text-[#BCECD9]'
-                            : 'border-[#7A242B] bg-[#2B1215] text-[#FFADB0]'
-                        }`}
-                      >
-                        {callResult.kind === 'connected' ? (
-                          <div>
-                            <div className="flex items-center justify-between font-semibold text-[#63E2B2]">
-                              <span>Connected via Local Proxy {callResult.data.proxyDid}</span>
-                              <span className="font-mono">{callResult.data.latencyMs}ms</span>
+                    {/* Inline Carrier Call Receipt (persists after dismissing sheet) */}
+                    <AnimatePresence>
+                      {callReceipt && (
+                        <motion.div
+                          initial={{ opacity: 0, y: 6 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          exit={{ opacity: 0 }}
+                          className={`mt-4 flex items-start justify-between gap-3 rounded-2xl px-4 py-3 text-xs ring-1 ring-inset ${
+                            callReceipt.kind === 'connected'
+                              ? 'bg-[#ECFDF5] text-[#0B6E4B] ring-[#0E8A5F]/20'
+                              : 'bg-[#FEF2F2] text-[#991B1B] ring-[#D92D20]/25'
+                          }`}
+                        >
+                          {callReceipt.kind === 'connected' ? (
+                            <div>
+                              <div className="font-semibold">
+                                Last Relay Connected via {callReceipt.data.proxyDid} (
+                                {callReceipt.data.latencyMs}ms)
+                              </div>
+                              <p className="mt-0.5 text-[#0B6E4B]/85">
+                                Whisper: &ldquo;{callReceipt.data.whisper}&rdquo;
+                              </p>
                             </div>
-                            <p className="mt-1">Whisper: “{callResult.data.whisper}”</p>
-                          </div>
-                        ) : (
-                          <div>
-                            <div className="flex items-center gap-1.5 font-semibold text-[#FF8C90]">
-                              <PhoneOff className="h-4 w-4" />
-                              Carrier Blocked Call — HTTP {callResult.status}{' '}
-                              {callResult.code ? `(${callResult.code})` : ''}
+                          ) : (
+                            <div className="flex items-start gap-2">
+                              <PhoneOff className="mt-0.5 h-4 w-4 shrink-0 text-[#D92D20]" />
+                              <div>
+                                <div className="font-semibold">
+                                  Carrier Rejected — HTTP {callReceipt.status}{' '}
+                                  {callReceipt.code ? `(${callReceipt.code})` : ''}
+                                </div>
+                                <p className="mt-0.5">{callReceipt.error}</p>
+                              </div>
                             </div>
-                            <p className="mt-1">{callResult.error}</p>
-                          </div>
-                        )}
-                      </div>
-                    )}
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setCallReceipt(null)}
+                            aria-label="Dismiss call receipt"
+                            className="rounded-full p-0.5 text-current/60 hover:text-current"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
                   </section>
 
-                  {/* Broker Masked Chat + Anti-Leakage Poaching Tester */}
-                  <section className="rounded-xl border border-[#222B36] bg-[#11161C] p-5">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
+                  {/* iMessage-Style Shielded Chat + Arabic WhatsApp Leak Tester */}
+                  <section className="ios-card rounded-[26px] p-5">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
                       <div>
-                        <h3 className="text-sm font-semibold text-[#F2EFE9]">
-                          Masked Chat & Anti-Leakage Compliance Test
+                        <h3 className="text-base font-semibold text-[#141517]">
+                          Shielded Conversation
                         </h3>
-                        <p className="mt-0.5 text-xs text-[#8A95A5]">
-                          Attempt sharing an Arabic or English WhatsApp number below to see instant redaction and automatic Merit Score penalty.
+                        <p className="mt-0.5 text-xs text-[#686C74]">
+                          Every message passes through real-time Arabic &amp; English anti-leakage
+                          filtering.
                         </p>
                       </div>
 
-                      <div className="flex flex-wrap gap-2">
-                        <button
-                          type="button"
-                          disabled={activeSession.status === 'burned' || sendingChat}
-                          onClick={() =>
-                            void handleSendBrokerMessage('كلمني واتساب على ٠١٠١٢٣٤٥٦٧٨ أبعتلك اللوكيشن')
-                          }
-                          className="inline-flex items-center gap-1.5 rounded-md border border-[#6A4A18] bg-[#291F0F] px-3 py-1.5 text-xs font-medium text-[#F4D08B] hover:bg-[#382A14] disabled:opacity-50"
-                        >
-                          <ShieldAlert className="h-3.5 w-3.5 text-[#E5A032]" />
-                          Test WhatsApp Leak (٠١٠١٢٣٤٥٦٧٨)
-                        </button>
-                      </div>
+                      <motion.button
+                        type="button"
+                        whileTap={{ scale: 0.97 }}
+                        disabled={activeSession.status === 'burned' || sendingChat}
+                        onClick={() =>
+                          void handleSendBrokerMessage(
+                            'كلمني واتساب على ٠١٠١٢٣٤٥٦٧٨ أبعتلك اللوكيشن',
+                          )
+                        }
+                        className="inline-flex items-center gap-1.5 rounded-full bg-[#B68938]/14 px-3.5 py-1.5 text-xs font-semibold text-[#8A631D] ring-1 ring-inset ring-[#B68938]/30 transition-colors hover:bg-[#B68938]/20 disabled:opacity-45"
+                      >
+                        <ShieldAlert className="h-3.5 w-3.5 text-[#B68938]" />
+                        <span>Demo Arabic WhatsApp Leak</span>
+                        <span dir="rtl" className="font-arabic font-semibold">
+                          (٠١٠١٢٣٤٥٦٧٨)
+                        </span>
+                      </motion.button>
                     </div>
 
-                    <div className="mt-4 max-h-72 space-y-2.5 overflow-y-auto rounded-lg border border-[#1D2530] bg-[#0B0E12] p-3.5">
+                    {/* iMessage Transcript Surface */}
+                    <div className="mt-4 max-h-[340px] space-y-3 overflow-y-auto rounded-[22px] bg-[#F6F4EF] p-4 ring-1 ring-inset ring-black/[0.05]">
                       {activeSession.messages.length === 0 ? (
-                        <p className="py-6 text-center text-xs text-[#6F7B8A]">
-                          No messages in this masked channel yet.
+                        <p className="py-10 text-center text-xs text-[#686C74]">
+                          No messages in this private line yet. Start the conversation below.
                         </p>
                       ) : (
                         activeSession.messages.map((msg) => {
                           const isBroker = msg.senderRole === 'broker';
                           const isSystem = msg.senderRole === 'system';
+
                           if (isSystem) {
                             return (
-                              <div
-                                key={msg.id}
-                                className="rounded border border-[#1E2732] bg-[#12171E] px-3 py-2 text-center text-xs text-[#9CA6B4]"
-                              >
-                                {msg.body}
+                              <div key={msg.id} className="flex justify-center">
+                                <span className="rounded-full bg-white/80 px-3.5 py-1.5 text-center text-[11px] font-medium text-[#5C6068] shadow-ios-sm">
+                                  {msg.body}
+                                </span>
                               </div>
                             );
                           }
+
                           return (
-                            <div
+                            <motion.div
                               key={msg.id}
+                              initial={{ opacity: 0, y: 6 }}
+                              animate={{ opacity: 1, y: 0 }}
+                              transition={{ duration: 0.22, ease: EASE_APPLE }}
                               className={`flex flex-col ${isBroker ? 'items-end' : 'items-start'}`}
                             >
                               <div
-                                className={`max-w-[85%] rounded-lg border px-3.5 py-2.5 text-sm ${
+                                className={`max-w-[85%] px-4 py-2.5 text-sm ${
                                   msg.redacted
-                                    ? 'border-[#6E232A] bg-[#2B1215] text-[#FFBCBF]'
+                                    ? 'rounded-[20px] rounded-br-[6px] bg-[#FEF2F2] text-[#991B1B] ring-1 ring-inset ring-[#D92D20]/25'
                                     : isBroker
-                                      ? 'border-[#2B4358] bg-[#13202D] text-[#E6F1FB]'
-                                      : 'border-[#25303E] bg-[#151B23] text-[#E8ECF2]'
+                                      ? 'rounded-[20px] rounded-br-[6px] bg-[#141517] text-[#F9F8F5] shadow-ios-sm'
+                                      : 'rounded-[20px] rounded-bl-[6px] bg-white text-[#141517] shadow-ios-sm'
                                 }`}
                               >
-                                <div className="mb-1 flex items-center justify-between gap-4 text-[11px] opacity-75">
-                                  <span className="font-medium">{msg.senderLabel}</span>
-                                  <span className="font-mono">{formatTimestamp(msg.createdAt)}</span>
-                                </div>
                                 <p dir="auto" className="leading-relaxed">
                                   {msg.body}
                                 </p>
+
                                 {msg.redacted && (
-                                  <div className="mt-2 flex items-center gap-1.5 border-t border-[#5C1F25] pt-1.5 text-[11px] font-semibold text-[#FF8C90]">
-                                    <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
+                                  <div className="mt-2 flex items-center gap-1.5 border-t border-[#D92D20]/15 pt-2 text-[11px] font-semibold text-[#B42318]">
+                                    <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-[#D92D20]" />
                                     <span>
-                                      Redacted + Strike Logged: {msg.redactionReason ?? 'Direct contact attempt blocked'}
+                                      Redacted &amp; Merit Strike Logged:{' '}
+                                      {msg.redactionReason ?? 'Off-platform contact blocked'}
                                     </span>
                                   </div>
                                 )}
                               </div>
-                            </div>
+                              <div className="mt-1 flex items-center gap-2 px-1.5 text-[10px] tabular-nums text-[#8B8F97]">
+                                <span>{msg.senderLabel}</span>
+                                <span>{formatTimestamp(msg.createdAt)}</span>
+                              </div>
+                            </motion.div>
                           );
                         })
                       )}
                     </div>
 
+                    {/* iMessage Composer Pill */}
                     <form
                       onSubmit={(e) => {
                         e.preventDefault();
                         void handleSendBrokerMessage();
                       }}
-                      className="mt-3 flex gap-2"
+                      className="mt-3.5 flex items-center gap-2 rounded-full bg-[#F4F2ED] p-1.5 pl-4 ring-1 ring-inset ring-black/[0.06] focus-within:bg-white focus-within:ring-2 focus-within:ring-[#141517]/20"
                     >
                       <input
                         type="text"
@@ -1384,63 +1795,111 @@ export function BrokerWorkspace({ market, onDataMutated }: BrokerWorkspaceProps)
                         onChange={(e) => setChatText(e.target.value)}
                         placeholder={
                           activeSession.status === 'burned'
-                            ? 'Bridge burned by buyer — messaging disabled'
-                            : 'Reply to anonymous buyer through shielded channel...'
+                            ? 'Bridge severed by buyer — messaging disabled'
+                            : 'Message anonymous buyer via shielded relay...'
                         }
-                        className="flex-1 rounded-lg border border-[#26303D] bg-[#0D1116] px-3.5 py-2.5 text-sm text-[#F2EFE9] placeholder:text-[#616C7B] disabled:opacity-50"
+                        className="flex-1 bg-transparent text-sm text-[#141517] placeholder:text-[#8B8F97] focus:outline-none disabled:opacity-50"
                       />
-                      <button
+                      <motion.button
                         type="submit"
-                        disabled={activeSession.status === 'burned' || sendingChat || !chatText.trim()}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-[#18A874] px-4 py-2.5 text-sm font-semibold text-[#071510] hover:bg-[#1EC086] disabled:opacity-50"
+                        whileTap={{ scale: 0.92 }}
+                        disabled={
+                          activeSession.status === 'burned' || sendingChat || !chatText.trim()
+                        }
+                        aria-label="Send message"
+                        className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#0E8A5F] text-white shadow-ios-sm transition-opacity hover:opacity-95 disabled:opacity-40"
                       >
                         <Send className="h-4 w-4" />
-                        Send
-                      </button>
+                      </motion.button>
                     </form>
                   </section>
 
-                  {/* Broker QR Viewing Check-in & Double-Blind Review */}
+                  {/* Bottom Utility Grid: QR Viewing Check-in & Double-Blind Review */}
                   <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
-                    <section className="rounded-xl border border-[#222B36] bg-[#11161C] p-5">
-                      <div className="flex items-center justify-between">
-                        <h3 className="text-sm font-semibold text-[#F2EFE9]">Viewing QR Check-In</h3>
-                        <QrCode className="h-4 w-4 text-[#67A5DA]" />
+                    {/* Broker QR Viewing Check-In */}
+                    <section className="ios-card rounded-[24px] p-5">
+                      <div className="flex items-center justify-between gap-2">
+                        <h3 className="text-base font-semibold text-[#141517]">
+                          QR Viewing Check-In
+                        </h3>
+                        <QrCode className="h-4 w-4 text-[#0E8A5F]" />
                       </div>
+
                       {!sessionViewing ? (
-                        <p className="mt-3 text-xs text-[#8A95A5]">
-                          No viewing pass scheduled for this session yet. Once the buyer issues a QR pass, verify arrival here.
+                        <p className="mt-3 text-xs leading-relaxed text-[#686C74]">
+                          No viewing pass scheduled for this private line yet. Once the buyer
+                          issues a QR pass, verify arrival on-site here.
                         </p>
                       ) : (
-                        <div className="mt-3 space-y-3">
-                          <div className="rounded-lg border border-[#1E2732] bg-[#0D1116] p-3 text-xs">
-                            <div className="font-semibold text-[#F2EFE9]">{sessionViewing.projectName}</div>
-                            <div className="mt-1 font-mono text-[#67A5DA]">{sessionViewing.qrToken}</div>
-                            <div className="mt-2 flex items-center justify-between text-[11px] text-[#9CA6B4]">
-                              <span>Buyer: {sessionViewing.checkedInBuyer ? 'Checked In' : 'Pending'}</span>
-                              <span>Broker: {sessionViewing.checkedInBroker ? 'Checked In' : 'Pending'}</span>
+                        <div className="mt-3.5 space-y-3.5">
+                          <div className="ios-inset rounded-2xl p-4">
+                            <div className="text-sm font-semibold text-[#141517]">
+                              {sessionViewing.projectName}
+                            </div>
+                            <div className="mt-1.5 inline-flex rounded-full bg-white px-2.5 py-0.5 font-mono text-xs font-semibold text-[#0B6E4B] ring-1 ring-black/[0.06]">
+                              {sessionViewing.qrToken}
+                            </div>
+                            <div className="mt-3 grid grid-cols-2 gap-2 border-t border-black/[0.05] pt-2.5 text-xs">
+                              <div>
+                                <span className="text-[#686C74]">Buyer: </span>
+                                <span
+                                  className={`font-semibold ${
+                                    sessionViewing.checkedInBuyer
+                                      ? 'text-[#0E8A5F]'
+                                      : 'text-[#8A631D]'
+                                  }`}
+                                >
+                                  {sessionViewing.checkedInBuyer ? 'Checked In' : 'Pending'}
+                                </span>
+                              </div>
+                              <div>
+                                <span className="text-[#686C74]">Advisor: </span>
+                                <span
+                                  className={`font-semibold ${
+                                    sessionViewing.checkedInBroker
+                                      ? 'text-[#0E8A5F]'
+                                      : 'text-[#8A631D]'
+                                  }`}
+                                >
+                                  {sessionViewing.checkedInBroker ? 'Checked In' : 'Pending'}
+                                </span>
+                              </div>
                             </div>
                           </div>
+
                           {!sessionViewing.checkedInBroker && (
-                            <button
+                            <motion.button
                               type="button"
+                              whileTap={{ scale: 0.98 }}
                               disabled={checkingInBroker}
                               onClick={() => void handleBrokerCheckin()}
-                              className="w-full rounded-lg bg-[#18A874] px-3 py-2 text-xs font-semibold text-[#071510] hover:bg-[#1EC086] disabled:opacity-50"
+                              className="w-full rounded-full bg-[#0E8A5F] px-4 py-2.5 text-xs font-semibold text-white shadow-ios-sm transition-opacity hover:opacity-95 disabled:opacity-50"
                             >
-                              {checkingInBroker ? 'Checking In...' : 'Verify Broker Arrival via QR'}
-                            </button>
+                              {checkingInBroker
+                                ? 'Verifying Arrival...'
+                                : 'Verify Advisor Arrival via QR'}
+                            </motion.button>
                           )}
                         </div>
                       )}
                     </section>
 
-                    {/* Broker Side Double-Blind Review */}
-                    <section className="rounded-xl border border-[#222B36] bg-[#11161C] p-5">
+                    {/* Broker Double-Blind Review */}
+                    <section className="ios-card rounded-[24px] p-5">
                       <div className="flex items-center justify-between gap-2">
-                        <h3 className="text-sm font-semibold text-[#F2EFE9]">Broker Double-Blind Review</h3>
+                        <h3 className="text-base font-semibold text-[#141517]">
+                          Double-Blind Review
+                        </h3>
                         {sessionReview && (
-                          <span className="font-mono text-[11px] text-[#E5C687]">
+                          <span
+                            className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                              sessionReview.revealed
+                                ? 'bg-[#0E8A5F]/10 text-[#0B6E4B]'
+                                : sessionReview.brokerSubmitted
+                                  ? 'bg-[#B68938]/12 text-[#8A631D]'
+                                  : 'bg-[#F4F2ED] text-[#686C74]'
+                            }`}
+                          >
                             {sessionReview.revealed
                               ? 'Unlocked'
                               : sessionReview.brokerSubmitted
@@ -1451,83 +1910,99 @@ export function BrokerWorkspace({ market, onDataMutated }: BrokerWorkspaceProps)
                       </div>
 
                       {sessionReview?.revealed ? (
-                        <div className="mt-3 space-y-2.5 text-xs animate-veil-reveal">
-                          <div className="rounded-lg border border-[#1B4A3B] bg-[#0D261F]/40 p-3">
-                            <div className="flex items-center justify-between font-semibold text-[#F2EFE9]">
+                        <div className="mt-3.5 space-y-2.5 text-xs">
+                          <div className="rounded-2xl bg-[#ECFDF5] p-3.5 ring-1 ring-inset ring-[#0E8A5F]/20">
+                            <div className="flex items-center justify-between font-semibold text-[#141517]">
                               <span>Buyer Rated You</span>
-                              <span className="font-mono text-[#E5C687]">
+                              <span className="tabular-nums text-[#8A631D]">
                                 {sessionReview.buyerRating?.score ?? '—'}/5
                               </span>
                             </div>
-                            <p className="mt-1 text-[#C1EBD9]">“{sessionReview.buyerRating?.comment}”</p>
+                            <p className="mt-1 leading-relaxed text-[#0B6E4B]">
+                              &ldquo;{sessionReview.buyerRating?.comment}&rdquo;
+                            </p>
                           </div>
-                          <div className="rounded-lg border border-[#1E2732] bg-[#0D1116] p-3">
-                            <div className="flex items-center justify-between font-semibold text-[#F2EFE9]">
-                              <span>Your Review of {activeSession.blindBuyerId}</span>
-                              <span className="font-mono text-[#E5C687]">
+                          <div className="ios-inset rounded-2xl p-3.5">
+                            <div className="flex items-center justify-between font-semibold text-[#141517]">
+                              <span>Your Rating of {activeSession.blindBuyerId}</span>
+                              <span className="tabular-nums text-[#8A631D]">
                                 {sessionReview.brokerRating?.score ?? '—'}/5
                               </span>
                             </div>
-                            <p className="mt-1 text-[#B6C0CD]">“{sessionReview.brokerRating?.comment}”</p>
+                            <p className="mt-1 leading-relaxed text-[#4E525A]">
+                              &ldquo;{sessionReview.brokerRating?.comment}&rdquo;
+                            </p>
                           </div>
                         </div>
                       ) : sessionReview?.brokerSubmitted ? (
-                        <p className="mt-3 rounded-lg border border-[#523B18] bg-[#291F0F]/50 p-3 text-xs text-[#F2CE8A]">
-                          Broker review sealed. Waiting for {activeSession.blindBuyerId} to submit before mutually unveiling both ratings.
-                        </p>
+                        <div className="mt-3.5 rounded-2xl bg-[#FFFBEB] p-4 text-xs leading-relaxed text-[#8A631D] ring-1 ring-inset ring-[#B68938]/25">
+                          Your review is sealed privately. Both ratings unlock simultaneously once{' '}
+                          <span className="font-semibold">{activeSession.blindBuyerId}</span>{' '}
+                          submits theirs.
+                        </div>
                       ) : (
-                        <form onSubmit={handleSubmitBrokerReview} className="mt-3 space-y-3">
+                        <form onSubmit={handleSubmitBrokerReview} className="mt-3.5 space-y-3">
                           <div className="flex items-center gap-1">
                             {[1, 2, 3, 4, 5].map((star) => (
                               <button
                                 key={star}
                                 type="button"
                                 onClick={() => setReviewScore(star)}
-                                className="rounded p-0.5 hover:bg-white/5"
                                 aria-label={`Rate buyer ${star} out of 5`}
+                                className="rounded-full p-1 transition-transform hover:scale-110"
                               >
                                 <Star
-                                  className={`h-4 w-4 ${
-                                    star <= reviewScore ? 'fill-[#D4AF6A] text-[#D4AF6A]' : 'text-[#394554]'
+                                  className={`h-5 w-5 ${
+                                    star <= reviewScore
+                                      ? 'fill-[#B68938] text-[#B68938]'
+                                      : 'text-[#D6D2C9]'
                                   }`}
                                 />
                               </button>
                             ))}
                           </div>
-                          <div className="flex flex-wrap gap-3 text-xs text-[#C7D0DC]">
-                            <label className="flex items-center gap-1.5">
-                              <input
-                                type="checkbox"
-                                checked={reviewClearReq}
-                                onChange={(e) => setReviewClearReq(e.target.checked)}
-                                className="accent-[#18A874]"
-                              />
+
+                          <div className="flex flex-wrap gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setReviewClearReq((v) => !v)}
+                              className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${
+                                reviewClearReq
+                                  ? 'bg-[#0E8A5F]/12 text-[#0B6E4B] ring-1 ring-inset ring-[#0E8A5F]/25'
+                                  : 'bg-[#F4F2ED] text-[#686C74]'
+                              }`}
+                            >
                               Clear requirements
-                            </label>
-                            <label className="flex items-center gap-1.5">
-                              <input
-                                type="checkbox"
-                                checked={reviewRespectful}
-                                onChange={(e) => setReviewRespectful(e.target.checked)}
-                                className="accent-[#18A874]"
-                              />
-                              Respectful & punctual
-                            </label>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setReviewRespectful((v) => !v)}
+                              className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${
+                                reviewRespectful
+                                  ? 'bg-[#0E8A5F]/12 text-[#0B6E4B] ring-1 ring-inset ring-[#0E8A5F]/25'
+                                  : 'bg-[#F4F2ED] text-[#686C74]'
+                              }`}
+                            >
+                              Respectful &amp; punctual
+                            </button>
                           </div>
+
                           <input
                             type="text"
                             value={reviewComment}
                             onChange={(e) => setReviewComment(e.target.value)}
-                            placeholder="Review buyer readiness (revealed only when both submit)..."
-                            className="w-full rounded-lg border border-[#26303D] bg-[#0D1116] px-3 py-2 text-xs text-[#F2EFE9]"
+                            placeholder="Optional note (revealed only when both submit)..."
+                            className={INPUT_CLASS}
                           />
-                          <button
+
+                          <motion.button
                             type="submit"
+                            whileTap={{ scale: 0.98 }}
                             disabled={submittingReview}
-                            className="w-full rounded-lg bg-[#F2EFE9] px-3 py-2 text-xs font-semibold text-[#0B0E11] hover:bg-white disabled:opacity-50"
+                            className="w-full rounded-full bg-[#141517] px-4 py-2.5 text-xs font-semibold text-white shadow-ios-sm transition-colors hover:bg-[#24262B] disabled:opacity-50"
                           >
-                            {submittingReview ? 'Sealing Review...' : 'Submit Broker Blind Review'}
-                          </button>
+                            {submittingReview ? 'Sealing Review...' : 'Seal Advisor Blind Review'}
+                          </motion.button>
                         </form>
                       )}
                     </section>
@@ -1535,9 +2010,12 @@ export function BrokerWorkspace({ market, onDataMutated }: BrokerWorkspaceProps)
                 </>
               )}
             </div>
-          )}
-        </div>
-      </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Native iOS Masked Call Sheet */}
+      <MaskedCallSheet call={callSheet} onClose={() => setCallSheet(null)} />
     </div>
   );
 }

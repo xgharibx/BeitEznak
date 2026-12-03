@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
+import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
 import {
   Briefcase,
-  Globe,
+  Compass,
+  Lock,
   RefreshCw,
   Shield,
   ShieldCheck,
-  TerminalSquare,
   WifiOff,
 } from 'lucide-react';
 import { api } from './api';
@@ -15,41 +16,47 @@ import { BrokerWorkspace } from './components/BrokerWorkspace';
 import { OpsAuditWorkspace } from './components/OpsAuditWorkspace';
 import { PublicTrustWorkspace } from './components/PublicTrustWorkspace';
 
-type WorkspaceKey = 'buyer' | 'broker' | 'ops' | 'trust';
+type WorkspaceKey = 'buyer' | 'broker' | 'trust' | 'ops';
 
 const WORKSPACES: Array<{
   key: WorkspaceKey;
   label: string;
-  shortLabel: string;
+  mobileLabel: string;
   icon: typeof Shield;
 }> = [
-  { key: 'buyer', label: 'Buyer Shielded App', shortLabel: 'Buyer App', icon: Shield },
-  { key: 'broker', label: 'Broker Console', shortLabel: 'Broker', icon: Briefcase },
-  { key: 'ops', label: 'Ops & Split-Brain Audit', shortLabel: 'Ops Audit', icon: TerminalSquare },
-  { key: 'trust', label: 'Public Trust Portal', shortLabel: 'Trust Portal', icon: Globe },
+  { key: 'buyer', label: 'Buyer', mobileLabel: 'Buyer', icon: Shield },
+  { key: 'broker', label: 'Advisor', mobileLabel: 'Advisor', icon: Briefcase },
+  { key: 'trust', label: 'Trust', mobileLabel: 'Trust', icon: Compass },
+  { key: 'ops', label: 'Vault Audit', mobileLabel: 'Vault', icon: Lock },
 ];
 
-function BeitEznakMonogram() {
+function BeitEznakCrest() {
   return (
-    <svg
-      width="28"
-      height="28"
-      viewBox="0 0 28 28"
-      fill="none"
-      xmlns="http://www.w3.org/2000/svg"
-      aria-hidden="true"
-      className="shrink-0"
-    >
-      <rect x="0.75" y="0.75" width="26.5" height="26.5" rx="6.25" fill="#11161C" stroke="#283442" strokeWidth="1.5" />
-      <path
-        d="M7 13.5L14 7.5L21 13.5V19.5C21 20.05 20.55 20.5 20 20.5H8C7.45 20.5 7 20.05 7 19.5V13.5Z"
-        stroke="#F2EFE9"
-        strokeWidth="1.65"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <path d="M11 15.2L13.1 17.3L17.2 13.2" stroke="#18A874" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
+    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[12px] bg-[#141517] text-white shadow-ios-sm">
+      <svg
+        width="20"
+        height="20"
+        viewBox="0 0 24 24"
+        fill="none"
+        xmlns="http://www.w3.org/2000/svg"
+        aria-hidden="true"
+      >
+        <path
+          d="M4.5 11.2L12 5L19.5 11.2V18.2C19.5 18.9 18.9 19.5 18.2 19.5H5.8C5.1 19.5 4.5 18.9 4.5 18.2V11.2Z"
+          stroke="#FAF8F4"
+          strokeWidth="1.75"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+        <path
+          d="M9 13.5L11.2 15.7L15.4 11.5"
+          stroke="#34D399"
+          strokeWidth="1.9"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+    </div>
   );
 }
 
@@ -81,173 +88,213 @@ export function App() {
   }, []);
 
   return (
-    <div className="min-h-screen bg-[#0B0E11] text-[#F2EFE9] flex flex-col">
-      {/* Top Architectural Header */}
-      <header className="sticky top-0 z-40 border-b border-[#1E2732] bg-[#0B0E11]/95 backdrop-blur-sm">
-        <div className="mx-auto max-w-7xl px-4 sm:px-6">
-          {/* Primary Row: Brand, Market Switcher, Backend Health */}
-          <div className="flex flex-wrap items-center justify-between gap-3 py-3.5">
-            <div className="flex items-center gap-3">
-              <BeitEznakMonogram />
-              <div className="flex items-baseline gap-2.5">
-                <span className="font-serif text-xl font-medium tracking-wide text-[#F2EFE9]">
-                  BeitEznak
-                </span>
-                <span className="text-sm font-medium text-[#18A874]" dir="rtl">
-                  بيت إذنك
-                </span>
-                <span className="hidden text-xs text-[#7F8B9B] md:inline">
-                  Private-First Real Estate Brokerage OS
-                </span>
+    <MotionConfig reducedMotion="user">
+      <div className="flex min-h-screen flex-col text-[#141517]">
+        {/* Floating Apple iOS Liquid Glass Header */}
+        <header className="sticky top-0 z-40 px-4 pt-3 pb-2 sm:px-6 sm:pt-4">
+          <div className="ios-glass mx-auto flex max-w-6xl items-center justify-between gap-3 rounded-full px-3 py-2 sm:px-4">
+            {/* Brand Signature */}
+            <button
+              type="button"
+              onClick={() => setWorkspace('buyer')}
+              className="flex items-center gap-2.5 rounded-full pr-2 text-left transition-opacity hover:opacity-85"
+            >
+              <BeitEznakCrest />
+              <div className="leading-tight">
+                <div className="flex items-baseline gap-2">
+                  <span className="font-editorial text-[19px] font-semibold tracking-tight text-[#141517]">
+                    BeitEznak
+                  </span>
+                  <span
+                    dir="rtl"
+                    className="font-arabic hidden text-xs font-semibold text-[#0E8A5F] sm:inline"
+                  >
+                    بيت إذنك
+                  </span>
+                </div>
+                <div className="hidden text-[11px] text-[#6E727A] lg:block">
+                  Private Real Estate Sanctuary
+                </div>
               </div>
-            </div>
+            </button>
 
-            <div className="flex flex-wrap items-center gap-2.5">
-              {/* Cairo / Dubai Live Market Switcher */}
+            {/* Center iOS Spring Segmented Control (Desktop) */}
+            <nav
+              aria-label="BeitEznak views"
+              className="hidden items-center gap-1 rounded-full bg-[#141517]/[0.05] p-1 md:flex"
+            >
+              {WORKSPACES.map((item) => {
+                const Icon = item.icon;
+                const active = workspace === item.key;
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onClick={() => setWorkspace(item.key)}
+                    className={`relative inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-semibold transition-colors ${
+                      active ? 'text-[#141517]' : 'text-[#62666E] hover:text-[#141517]'
+                    }`}
+                  >
+                    {active && (
+                      <motion.span
+                        layoutId="activeWorkspacePill"
+                        transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+                        className="absolute inset-0 rounded-full bg-white shadow-ios-sm"
+                      />
+                    )}
+                    <Icon className={`relative z-10 h-3.5 w-3.5 ${active ? 'text-[#0E8A5F]' : ''}`} />
+                    <span className="relative z-10">{item.label}</span>
+                  </button>
+                );
+              })}
+            </nav>
+
+            {/* Right Controls: Cairo / Dubai Pill + Quiet Live Status */}
+            <div className="flex items-center gap-2">
               <div
                 role="group"
-                aria-label="Active property market"
-                className="inline-flex rounded-lg border border-[#242E3B] bg-[#11161C] p-0.5 text-xs"
+                aria-label="Select property city"
+                className="relative inline-flex rounded-full bg-[#141517]/[0.05] p-1 text-xs"
               >
-                <button
-                  type="button"
-                  onClick={() => setMarket('cairo')}
-                  className={`rounded-md px-3 py-1.5 font-medium transition-colors ${
-                    market === 'cairo'
-                      ? 'bg-[#1D2632] text-[#F2EFE9]'
-                      : 'text-[#8A95A5] hover:text-[#D5DDE8]'
-                  }`}
-                >
-                  Cairo <span className="ml-1 font-mono text-[11px] text-[#18A874]">EGP</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setMarket('dubai')}
-                  className={`rounded-md px-3 py-1.5 font-medium transition-colors ${
-                    market === 'dubai'
-                      ? 'bg-[#1D2632] text-[#F2EFE9]'
-                      : 'text-[#8A95A5] hover:text-[#D5DDE8]'
-                  }`}
-                >
-                  Dubai <span className="ml-1 font-mono text-[11px] text-[#D4AF6A]">AED</span>
-                </button>
+                {(['cairo', 'dubai'] as const).map((m) => {
+                  const active = market === m;
+                  return (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => setMarket(m)}
+                      className={`relative rounded-full px-3 py-1 font-semibold transition-colors ${
+                        active ? 'text-[#141517]' : 'text-[#686C74] hover:text-[#141517]'
+                      }`}
+                    >
+                      {active && (
+                        <motion.span
+                          layoutId="activeMarketPill"
+                          transition={{ type: 'spring', stiffness: 440, damping: 34 }}
+                          className="absolute inset-0 rounded-full bg-white shadow-ios-sm"
+                        />
+                      )}
+                      <span className="relative z-10 capitalize">{m}</span>
+                    </button>
+                  );
+                })}
               </div>
 
-              {/* Live Backend Connection Pill */}
               <button
                 type="button"
                 onClick={() => void checkHealth()}
-                title="Re-check BeitEznak backend connection"
-                className={`inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
+                title={health?.ok ? 'Privacy Vault & API Connected' : 'Reconnect API'}
+                className={`inline-flex h-8 w-8 items-center justify-center rounded-full transition-colors ${
                   health?.ok
-                    ? 'border-[#1B4A3B] bg-[#0D261F]/80 text-[#9FE4C8] hover:bg-[#113329]'
-                    : 'border-[#5C1F25] bg-[#2B1215]/90 text-[#FFAEB1] hover:bg-[#3A171B]'
+                    ? 'bg-[#0E8A5F]/10 text-[#0E8A5F] hover:bg-[#0E8A5F]/15'
+                    : 'bg-[#D92D20]/10 text-[#D92D20] hover:bg-[#D92D20]/15'
                 }`}
               >
                 {checkingHealth ? (
                   <RefreshCw className="h-3.5 w-3.5 animate-spin" />
                 ) : health?.ok ? (
-                  <ShieldCheck className="h-3.5 w-3.5 text-[#18A874]" />
+                  <ShieldCheck className="h-4 w-4" />
                 ) : (
-                  <WifiOff className="h-3.5 w-3.5 text-[#E5484D]" />
+                  <WifiOff className="h-4 w-4" />
                 )}
-                <span className="hidden sm:inline">
-                  {checkingHealth
-                    ? 'Checking API...'
-                    : health?.ok
-                      ? health.splitBrainActive
-                        ? 'Split-Brain API Live'
-                        : 'API Connected'
-                      : 'API Offline'}
-                </span>
-                <span className="sm:hidden">{health?.ok ? 'API Live' : 'Offline'}</span>
               </button>
             </div>
           </div>
+        </header>
 
-          {/* Secondary Row: 4 Seamless Workspace Tabs */}
-          <nav
-            aria-label="BeitEznak workspaces"
-            className="-mb-px flex items-center gap-1 overflow-x-auto pb-0"
-          >
+        {/* Main Airy Viewport */}
+        <main className="mx-auto w-full max-w-6xl flex-1 px-4 pt-4 pb-28 sm:px-6 sm:pt-6 md:pb-14">
+          {!checkingHealth && !health?.ok && (
+            <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-[#FEF2F2] px-4 py-3 text-xs text-[#991B1B] ring-1 ring-[#D92D20]/20">
+              <span>Connection to the BeitEznak privacy server was interrupted.</span>
+              <button
+                type="button"
+                onClick={() => void checkHealth()}
+                className="rounded-full bg-[#D92D20] px-3.5 py-1.5 font-semibold text-white transition-opacity hover:opacity-90"
+              >
+                Reconnect
+              </button>
+            </div>
+          )}
+
+          <AnimatePresence mode="wait">
+            <motion.div
+              key={`${workspace}-${market}`}
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -8 }}
+              transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+            >
+              {workspace === 'buyer' && (
+                <BuyerWorkspace market={market} onDataMutated={handleDataMutated} />
+              )}
+              {workspace === 'broker' && (
+                <BrokerWorkspace market={market} onDataMutated={handleDataMutated} />
+              )}
+              {workspace === 'trust' && (
+                <PublicTrustWorkspace market={market} refreshSignal={refreshSignal} />
+              )}
+              {workspace === 'ops' && (
+                <OpsAuditWorkspace
+                  market={market}
+                  refreshSignal={refreshSignal}
+                  onDataMutated={handleDataMutated}
+                />
+              )}
+            </motion.div>
+          </AnimatePresence>
+        </main>
+
+        {/* Quiet Editorial Footer (Desktop) */}
+        <footer className="hidden border-t border-black/[0.06] bg-white/45 md:block">
+          <div className="mx-auto flex max-w-6xl items-center justify-between px-6 py-5 text-xs text-[#6E727A]">
+            <div className="flex items-center gap-2.5">
+              <span className="font-editorial text-sm font-semibold text-[#141517]">BeitEznak</span>
+              <span dir="rtl" className="font-arabic font-medium text-[#0E8A5F]">بيت إذنك</span>
+              <span>— Private-first property brokerage</span>
+            </div>
+            <div className="flex items-center gap-6">
+              <span>Zero phone exposure</span>
+              <span>Encrypted Privacy Vault</span>
+              <span>Cairo &amp; Dubai</span>
+            </div>
+          </div>
+        </footer>
+
+        {/* Native iOS Floating Bottom Tab Dock (Mobile) */}
+        <nav
+          aria-label="Mobile navigation"
+          className="fixed inset-x-4 bottom-4 z-40 md:hidden"
+        >
+          <div className="ios-glass mx-auto grid max-w-md grid-cols-4 gap-1 rounded-[26px] p-1.5">
             {WORKSPACES.map((item) => {
               const Icon = item.icon;
-              const isActive = workspace === item.key;
+              const active = workspace === item.key;
               return (
                 <button
                   key={item.key}
                   type="button"
                   onClick={() => setWorkspace(item.key)}
-                  className={`inline-flex shrink-0 items-center gap-2 border-b-2 px-3.5 py-2.5 text-sm font-medium transition-colors ${
-                    isActive
-                      ? 'border-[#18A874] text-[#F2EFE9]'
-                      : 'border-transparent text-[#8A95A5] hover:border-[#2C3746] hover:text-[#D5DDE8]'
+                  className={`relative flex flex-col items-center justify-center gap-1 rounded-[20px] py-2 text-[11px] font-semibold transition-colors ${
+                    active ? 'text-[#141517]' : 'text-[#6D7179]'
                   }`}
                 >
-                  <Icon
-                    className={`h-4 w-4 ${isActive ? 'text-[#18A874]' : 'text-[#697483]'}`}
-                  />
-                  <span className="hidden sm:inline">{item.label}</span>
-                  <span className="sm:hidden">{item.shortLabel}</span>
+                  {active && (
+                    <motion.span
+                      layoutId="mobileDockPill"
+                      transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                      className="absolute inset-0 rounded-[20px] bg-white shadow-ios-sm"
+                    />
+                  )}
+                  <Icon className={`relative z-10 h-4 w-4 ${active ? 'text-[#0E8A5F]' : ''}`} />
+                  <span className="relative z-10">{item.mobileLabel}</span>
                 </button>
               );
             })}
-          </nav>
-        </div>
-      </header>
-
-      {/* Main Workspace Canvas */}
-      <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 sm:py-8">
-        {!checkingHealth && !health?.ok && (
-          <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#5C1F25] bg-[#221013] px-4 py-3 text-xs text-[#F7B0B3]">
-            <span>
-              Backend server at <code className="font-mono text-[#F2EFE9]">http://localhost:4000</code> is unreachable. Start the server with{' '}
-              <code className="font-mono text-[#F2EFE9]">npm run dev:server</code> inside <code className="font-mono text-[#F2EFE9]">app/</code>.
-            </span>
-            <button
-              type="button"
-              onClick={() => void checkHealth()}
-              className="rounded-md border border-[#7A242B] bg-[#36161B] px-3 py-1 font-medium text-[#FFD0D2] hover:bg-[#481E24]"
-            >
-              Retry Connection
-            </button>
           </div>
-        )}
-
-        {workspace === 'buyer' && (
-          <BuyerWorkspace market={market} onDataMutated={handleDataMutated} />
-        )}
-        {workspace === 'broker' && (
-          <BrokerWorkspace market={market} onDataMutated={handleDataMutated} />
-        )}
-        {workspace === 'ops' && (
-          <OpsAuditWorkspace
-            market={market}
-            refreshSignal={refreshSignal}
-            onDataMutated={handleDataMutated}
-          />
-        )}
-        {workspace === 'trust' && (
-          <PublicTrustWorkspace market={market} refreshSignal={refreshSignal} />
-        )}
-      </main>
-
-      {/* Architectural Footer */}
-      <footer className="border-t border-[#1A222C] bg-[#0A0D10]">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-4 py-4 text-xs text-[#697483] sm:px-6">
-          <div className="flex items-center gap-3">
-            <span className="font-serif text-sm text-[#B8C2CF]">BeitEznak</span>
-            <span className="text-xs text-[#18A874]" dir="rtl">بيت إذنك</span>
-            <span>Phase-1 MVP</span>
-          </div>
-          <div className="flex flex-wrap items-center gap-5 font-mono text-[11px]">
-            <span>Core DB: Zero PII</span>
-            <span>Privacy Vault: AES-256-GCM</span>
-            <span>Markets: Cairo (EGP) / Dubai (AED)</span>
-          </div>
-        </div>
-      </footer>
-    </div>
+        </nav>
+      </div>
+    </MotionConfig>
   );
 }
 
