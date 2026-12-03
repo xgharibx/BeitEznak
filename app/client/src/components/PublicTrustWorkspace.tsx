@@ -54,7 +54,7 @@ export function PublicTrustWorkspace({ market, refreshSignal = 0 }: PublicTrustW
               Public Anti-Spam Trust Ledger
             </h2>
             <p className="mt-2 text-sm leading-relaxed text-[#9CA6B4]">
-              Project VEIL operates on a verifiable zero-data-sale guarantee. Buyer phone numbers never leave our isolated AES-256-GCM Privacy Vault, and broker ranking cannot be bought through sponsored listings.
+              BeitEznak operates on a verifiable zero-data-sale guarantee. Buyer phone numbers never leave our isolated AES-256-GCM Privacy Vault, and broker ranking cannot be bought through sponsored listings.
             </p>
           </div>
 

@@ -1187,7 +1187,7 @@ export function BuyerWorkspace({ market, onDataMutated }: BuyerWorkspaceProps) {
                 <div>
                   <h2 className="text-lg font-semibold text-[#F2EFE9]">Pre-Call Shield AI Concierge</h2>
                   <p className="mt-1 text-sm text-[#9CA6B4]">
-                    Describe what you want in English or Arabic. VEIL converts it into an anonymous, apples-to-apples brief without exposing your phone number.
+                    Describe what you want in English or Arabic. BeitEznak converts it into an anonymous, apples-to-apples brief without exposing your phone number.
                   </p>
                 </div>
               </div>
@@ -2148,7 +2148,7 @@ export function BuyerWorkspace({ market, onDataMutated }: BuyerWorkspaceProps) {
                       ) : (
                         <div className="mt-3 space-y-3">
                           <p className="text-xs leading-relaxed text-[#9CA6B4]">
-                            Only reveal your legal identity at reservation time. VEIL seals your KYC inside the Vault, locks developer commission attribution, and unlocks Free Legal Contract Audit + Snagging Credit.
+                            Only reveal your legal identity at reservation time. BeitEznak seals your KYC inside the Vault, locks developer commission attribution, and unlocks Free Legal Contract Audit + Snagging Credit.
                           </p>
                           <button
                             type="button"

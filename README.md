@@ -1,7 +1,7 @@
-# Project VEIL — Anonymous-First Real Estate Brokerage & Trust OS
+# BeitEznak (بيت إذنك) — Private-First Real Estate Brokerage & Trust OS
 
-> **Full Deep-Research Dossier, Feasibility Study, Product Blueprint, Organization Design & 18-Month Execution Plan**
-> *Prepared: December 2026 | Working Codename: Project VEIL (Verified, Ephemeral, Intent-Led Real Estate)*
+> **Full Deep-Research Dossier, Feasibility Study, Product Blueprint, Organization Design, 18-Month Execution Plan & Full-Stack Phase-1 MVP**
+> *Prepared: December 2026 | Brand: **BeitEznak (بيت إذنك)** (Initial Research Codename: Project VEIL — Verified, Ephemeral, Intent-Led Real Estate)*
 
 ---
 

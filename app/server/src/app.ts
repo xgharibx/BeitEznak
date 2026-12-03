@@ -130,13 +130,23 @@ export function createApp(options: CreateAppOptions = {}): VeilAppInstance {
   app.use(createHelmetMiddleware());
 
   // CORS with credentials enabled for httpOnly cookies
-  const configuredOrigins = env.corsOrigins;
+  const configuredOrigins = [...env.corsOrigins];
+  if (process.env.VERCEL_URL) {
+    configuredOrigins.push(`https://${process.env.VERCEL_URL}`);
+  }
+  if (process.env.VERCEL_PROJECT_PRODUCTION_URL) {
+    configuredOrigins.push(`https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`);
+  }
 
   app.use(
     cors({
       origin(origin, callback) {
         // Allow non-browser clients (curl, server tests, Vite proxy, same-origin SPA) or whitelisted origins
-        if (!origin || configuredOrigins.includes(origin)) {
+        if (
+          !origin ||
+          configuredOrigins.includes(origin) ||
+          (process.env.VERCEL === '1' && env.demoMode && origin.endsWith('.vercel.app'))
+        ) {
           callback(null, true);
           return;
         }

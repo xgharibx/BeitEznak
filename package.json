@@ -1,0 +1,24 @@
+{
+  "name": "beiteznak",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "BeitEznak (بيت إذنك) — Private-First Real Estate Brokerage OS (Full-Stack Vercel + Docker)",
+  "engines": {
+    "node": "24.x"
+  },
+  "dependencies": {
+    "cookie-parser": "^1.4.7",
+    "cors": "^2.8.5",
+    "express": "^4.21.2",
+    "express-rate-limit": "^7.5.0",
+    "helmet": "^8.1.0",
+    "zod": "^4.6.7"
+  },
+  "scripts": {
+    "build": "npm --prefix app/server ci && npm --prefix app/server run build && npm --prefix app/client ci && npm --prefix app/client run build",
+    "test": "npm --prefix app/server test",
+    "dev:server": "npm --prefix app/server run dev",
+    "dev:client": "npm --prefix app/client run dev"
+  }
+}

@@ -29,7 +29,7 @@ const WORKSPACES: Array<{
   { key: 'trust', label: 'Public Trust Portal', shortLabel: 'Trust Portal', icon: Globe },
 ];
 
-function VeilMonogram() {
+function BeitEznakMonogram() {
   return (
     <svg
       width="28"
@@ -42,13 +42,13 @@ function VeilMonogram() {
     >
       <rect x="0.75" y="0.75" width="26.5" height="26.5" rx="6.25" fill="#11161C" stroke="#283442" strokeWidth="1.5" />
       <path
-        d="M8.5 8.5L14 19.5L19.5 8.5"
+        d="M7 13.5L14 7.5L21 13.5V19.5C21 20.05 20.55 20.5 20 20.5H8C7.45 20.5 7 20.05 7 19.5V13.5Z"
         stroke="#F2EFE9"
-        strokeWidth="1.8"
+        strokeWidth="1.65"
         strokeLinecap="round"
         strokeLinejoin="round"
       />
-      <path d="M10.5 13H17.5" stroke="#18A874" strokeWidth="1.6" strokeLinecap="round" />
+      <path d="M11 15.2L13.1 17.3L17.2 13.2" stroke="#18A874" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
 }
@@ -88,13 +88,16 @@ export function App() {
           {/* Primary Row: Brand, Market Switcher, Backend Health */}
           <div className="flex flex-wrap items-center justify-between gap-3 py-3.5">
             <div className="flex items-center gap-3">
-              <VeilMonogram />
+              <BeitEznakMonogram />
               <div className="flex items-baseline gap-2.5">
                 <span className="font-serif text-xl font-medium tracking-wide text-[#F2EFE9]">
-                  VEIL
+                  BeitEznak
+                </span>
+                <span className="text-sm font-medium text-[#18A874]" dir="rtl">
+                  بيت إذنك
                 </span>
                 <span className="hidden text-xs text-[#7F8B9B] md:inline">
-                  Anonymous Real Estate Brokerage OS
+                  Private-First Real Estate Brokerage OS
                 </span>
               </div>
             </div>
@@ -134,7 +137,7 @@ export function App() {
               <button
                 type="button"
                 onClick={() => void checkHealth()}
-                title="Re-check VEIL backend connection"
+                title="Re-check BeitEznak backend connection"
                 className={`inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
                   health?.ok
                     ? 'border-[#1B4A3B] bg-[#0D261F]/80 text-[#9FE4C8] hover:bg-[#113329]'
@@ -155,7 +158,7 @@ export function App() {
                       ? health.splitBrainActive
                         ? 'Split-Brain API Live'
                         : 'API Connected'
-                      : 'API Offline (localhost:4000)'}
+                      : 'API Offline'}
                 </span>
                 <span className="sm:hidden">{health?.ok ? 'API Live' : 'Offline'}</span>
               </button>
@@ -164,7 +167,7 @@ export function App() {
 
           {/* Secondary Row: 4 Seamless Workspace Tabs */}
           <nav
-            aria-label="VEIL workspaces"
+            aria-label="BeitEznak workspaces"
             className="-mb-px flex items-center gap-1 overflow-x-auto pb-0"
           >
             {WORKSPACES.map((item) => {
@@ -233,7 +236,8 @@ export function App() {
       <footer className="border-t border-[#1A222C] bg-[#0A0D10]">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-4 py-4 text-xs text-[#697483] sm:px-6">
           <div className="flex items-center gap-3">
-            <span className="font-serif text-sm text-[#B8C2CF]">VEIL</span>
+            <span className="font-serif text-sm text-[#B8C2CF]">BeitEznak</span>
+            <span className="text-xs text-[#18A874]" dir="rtl">بيت إذنك</span>
             <span>Phase-1 MVP</span>
           </div>
           <div className="flex flex-wrap items-center gap-5 font-mono text-[11px]">
