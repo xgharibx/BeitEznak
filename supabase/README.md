@@ -1,5 +1,13 @@
 # Project VEIL — Supabase Split-Brain PostgreSQL Setup
 
+> **Live Provisioned Project (Active & Verified):**
+> - **Project Name:** `project-veil`
+> - **Project Ref:** `jcibgdjjrelmwckropjp`
+> - **Region:** `eu-central-1` (Frankfurt — PostgreSQL 17.12)
+> - **API URL:** `https://jcibgdjjrelmwckropjp.supabase.co`
+> - **Publishable Key:** `sb_publishable_YrRCG1aFG4RYZ0eARqr9oA_zfuFLh-B`
+> - **Live Status:** `split_brain_schemas_and_rls` applied (14/14 tables with RLS enabled, 0 PII columns in `core_zero_pii`, 12 Cairo/Dubai verified brokers seeded, 0 Supabase Security Advisor lints).
+
 This directory contains the production PostgreSQL schema, Row-Level Security (RLS) policies, TTL eviction routines, deterministic rollback script, and Cairo/Dubai verified broker seed data for **Project VEIL**.
 
 ## Split-Brain Schema Topology
