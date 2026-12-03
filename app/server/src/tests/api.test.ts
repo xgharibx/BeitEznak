@@ -51,6 +51,34 @@ describe('Project VEIL Phase-1 MVP Backend — Full Split-Brain, AI Agents & Lif
     return { status: res.status, headers: res.headers, body };
   }
 
+  function cookieFrom(res: JsonResponse<unknown>): string {
+    const raw = res.headers.get('set-cookie') ?? '';
+    const match = raw.match(/veil_session=[^;]+/);
+    assert.ok(match, `Expected veil_session cookie in Set-Cookie header: ${raw}`);
+    return match[0];
+  }
+
+  async function loginBuyerDemo(market: 'cairo' | 'dubai'): Promise<string> {
+    const res = await api('POST', '/api/auth/buyer/demo', { market });
+    assert.equal(res.status, 200);
+    return cookieFrom(res);
+  }
+
+  async function loginBrokerLicense(licenseNumber: string): Promise<string> {
+    const res = await api('POST', '/api/auth/broker/login', {
+      licenseNumber,
+      passcode: 'BEITEZNAK-2026',
+    });
+    assert.equal(res.status, 200);
+    return cookieFrom(res);
+  }
+
+  async function loginOpsDemo(): Promise<string> {
+    const res = await api('POST', '/api/auth/ops/login', { passkey: 'BEITEZNAK-OPS' });
+    assert.equal(res.status, 200);
+    return cookieFrom(res);
+  }
+
   before(async () => {
     tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'veil-mvp-test-'));
     coreDbPath = path.join(tempDir, 'core_zero_pii.db');
@@ -104,21 +132,23 @@ describe('Project VEIL Phase-1 MVP Backend — Full Split-Brain, AI Agents & Lif
     assert.equal(statsAll.body.zeroPiiGuarantee, true);
     assert.ok(statsAll.body.leaderboard.length >= 6);
 
-    // Verify seeded Gold Cairo buyer BUY-4821 and Silver Dubai buyer BUY-7104
+    // Verify seeded Gold Cairo buyer BUY-4821 and Silver Dubai buyer BUY-7104 (authenticated with signed cookies)
+    const cairoBuyerCookie = await loginBuyerDemo('cairo');
     const cairoBuyer = await api<{
       buyer: { blindBuyerId: string; intentTier: string };
       briefs: Array<{ id: string }>;
       sessions: Array<{ id: string; proxyDid: string }>;
-    }>('GET', '/api/buyers/BUY-4821');
+    }>('GET', '/api/buyers/BUY-4821', undefined, { Cookie: cairoBuyerCookie });
     assert.equal(cairoBuyer.status, 200);
     assert.equal(cairoBuyer.body.buyer.intentTier, 'gold');
     assert.ok(cairoBuyer.body.briefs.length >= 1);
     assert.ok(cairoBuyer.body.sessions.length >= 1);
 
+    const dubaiBuyerCookie = await loginBuyerDemo('dubai');
     const dubaiBuyer = await api<{
       buyer: { blindBuyerId: string; intentTier: string; holdStatus: string };
       briefs: Array<{ id: string }>;
-    }>('GET', '/api/buyers/BUY-7104');
+    }>('GET', '/api/buyers/BUY-7104', undefined, { Cookie: dubaiBuyerCookie });
     assert.equal(dubaiBuyer.status, 200);
     assert.equal(dubaiBuyer.body.buyer.intentTier, 'silver');
     assert.equal(dubaiBuyer.body.buyer.holdStatus, 'pre_authorized');
@@ -194,6 +224,7 @@ describe('Project VEIL Phase-1 MVP Backend — Full Split-Brain, AI Agents & Lif
   });
 
   it('3. AI Concierge Agent — Deterministic English & Arabic Brief Parsing', async () => {
+    const buyerCookie = await loginBuyerDemo('cairo');
     const enRes = await api<{
       parsedBrief: {
         market: string;
@@ -209,11 +240,16 @@ describe('Project VEIL Phase-1 MVP Backend — Full Split-Brain, AI Agents & Lif
       clarityScore: number;
       missingFields: string[];
       suggestedTier: string;
-    }>('POST', '/api/ai/concierge/parse', {
-      market: 'dubai',
-      message:
-        'Looking for a 3BR apartment in Dubai Hills budget 2.8M to 3.6M AED with 20% down payment on mortgage within 2 months',
-    });
+    }>(
+      'POST',
+      '/api/ai/concierge/parse',
+      {
+        market: 'dubai',
+        message:
+          'Looking for a 3BR apartment in Dubai Hills budget 2.8M to 3.6M AED with 20% down payment on mortgage within 2 months',
+      },
+      { Cookie: buyerCookie }
+    );
     assert.equal(enRes.status, 200);
     assert.equal(enRes.body.parsedBrief.district, 'Dubai Hills');
     assert.equal(enRes.body.parsedBrief.unitType, '3BR Apartment');
@@ -241,11 +277,16 @@ describe('Project VEIL Phase-1 MVP Backend — Full Split-Brain, AI Agents & Lif
       };
       clarityScore: number;
       missingFields: string[];
-    }>('POST', '/api/ai/concierge/parse', {
-      market: 'cairo',
-      message:
-        'عايز شقة 3 غرف في التجمع الخامس من ١٢ إلى ١٥ مليون بمقدم ٢ مليون تقسيط على ٨ سنين خلال شهرين',
-    });
+    }>(
+      'POST',
+      '/api/ai/concierge/parse',
+      {
+        market: 'cairo',
+        message:
+          'عايز شقة 3 غرف في التجمع الخامس من ١٢ إلى ١٥ مليون بمقدم ٢ مليون تقسيط على ٨ سنين خلال شهرين',
+      },
+      { Cookie: buyerCookie }
+    );
     assert.equal(arRes.status, 200);
     assert.equal(arRes.body.parsedBrief.district, 'Fifth Settlement');
     assert.equal(arRes.body.parsedBrief.unitType, '3BR Apartment');
@@ -265,21 +306,27 @@ describe('Project VEIL Phase-1 MVP Backend — Full Split-Brain, AI Agents & Lif
       market: 'cairo',
     });
     const buyerId = onboard.body.buyer.blindBuyerId;
+    const buyerCookie = cookieFrom(onboard);
 
     // Explorer brief -> strictly standard/pro brokers (NEVER elite)
     const expBrief = await api<{
       brief: { id: string; intentTier: string };
       matchedBrokers: Array<{ id: string; tier: string }>;
-    }>('POST', `/api/buyers/${buyerId}/briefs`, {
-      district: 'New Cairo',
-      unitType: '3BR Apartment',
-      budgetMin: 11_000_000,
-      budgetMax: 15_000_000,
-      paymentMode: 'installments',
-      downPayment: 1_500_000,
-      timelineDays: 90,
-      notes: 'Explorer brief in New Cairo',
-    });
+    }>(
+      'POST',
+      `/api/buyers/${buyerId}/briefs`,
+      {
+        district: 'New Cairo',
+        unitType: '3BR Apartment',
+        budgetMin: 11_000_000,
+        budgetMax: 15_000_000,
+        paymentMode: 'installments',
+        downPayment: 1_500_000,
+        timelineDays: 90,
+        notes: 'Explorer brief in New Cairo',
+      },
+      { Cookie: buyerCookie }
+    );
     assert.equal(expBrief.status, 201);
     assert.ok(expBrief.body.matchedBrokers.length > 0);
     assert.ok(
@@ -290,7 +337,7 @@ describe('Project VEIL Phase-1 MVP Backend — Full Split-Brain, AI Agents & Lif
     // Upgrade to Silver -> refundable hold pre-authorized, routes to pro/elite
     const silverRes = await api<{
       buyer: { intentTier: string; holdStatus: string; holdAmountDisplay: string; trustScore: number };
-    }>('POST', `/api/buyers/${buyerId}/verify-bpi`, { targetTier: 'silver' });
+    }>('POST', `/api/buyers/${buyerId}/verify-bpi`, { targetTier: 'silver' }, { Cookie: buyerCookie });
     assert.equal(silverRes.status, 200);
     assert.equal(silverRes.body.buyer.intentTier, 'silver');
     assert.equal(silverRes.body.buyer.holdStatus, 'pre_authorized');
@@ -298,15 +345,20 @@ describe('Project VEIL Phase-1 MVP Backend — Full Split-Brain, AI Agents & Lif
 
     const silverBrief = await api<{
       matchedBrokers: Array<{ id: string; tier: string }>;
-    }>('POST', `/api/buyers/${buyerId}/briefs`, {
-      district: 'Fifth Settlement',
-      unitType: '3BR Apartment',
-      budgetMin: 12_000_000,
-      budgetMax: 16_000_000,
-      paymentMode: 'installments',
-      downPayment: 2_000_000,
-      timelineDays: 60,
-    });
+    }>(
+      'POST',
+      `/api/buyers/${buyerId}/briefs`,
+      {
+        district: 'Fifth Settlement',
+        unitType: '3BR Apartment',
+        budgetMin: 12_000_000,
+        budgetMax: 16_000_000,
+        paymentMode: 'installments',
+        downPayment: 2_000_000,
+        timelineDays: 60,
+      },
+      { Cookie: buyerCookie }
+    );
     assert.equal(silverBrief.status, 201);
     assert.ok(
       silverBrief.body.matchedBrokers.every((b) => b.tier === 'pro' || b.tier === 'elite'),
@@ -316,12 +368,17 @@ describe('Project VEIL Phase-1 MVP Backend — Full Split-Brain, AI Agents & Lif
     // Upgrade to Gold -> budget band badge verified, routes to top elite brokers
     const goldRes = await api<{
       buyer: { intentTier: string; financialBadge: string; trustScore: number };
-    }>('POST', `/api/buyers/${buyerId}/verify-bpi`, {
-      targetTier: 'gold',
-      budgetBandMin: 12_000_000,
-      budgetBandMax: 16_000_000,
-      proofSource: 'Zero-Retention Bank Band Check',
-    });
+    }>(
+      'POST',
+      `/api/buyers/${buyerId}/verify-bpi`,
+      {
+        targetTier: 'gold',
+        budgetBandMin: 12_000_000,
+        budgetBandMax: 16_000_000,
+        proofSource: 'Zero-Retention Bank Band Check',
+      },
+      { Cookie: buyerCookie }
+    );
     assert.equal(goldRes.status, 200);
     assert.equal(goldRes.body.buyer.intentTier, 'gold');
     assert.equal(goldRes.body.buyer.financialBadge, 'Budget Band Verified: EGP 12M-16M');
@@ -329,15 +386,20 @@ describe('Project VEIL Phase-1 MVP Backend — Full Split-Brain, AI Agents & Lif
 
     const goldBrief = await api<{
       matchedBrokers: Array<{ id: string; tier: string }>;
-    }>('POST', `/api/buyers/${buyerId}/briefs`, {
-      district: 'New Cairo',
-      unitType: '4BR Villa',
-      budgetMin: 14_000_000,
-      budgetMax: 18_000_000,
-      paymentMode: 'cash',
-      downPayment: 16_000_000,
-      timelineDays: 30,
-    });
+    }>(
+      'POST',
+      `/api/buyers/${buyerId}/briefs`,
+      {
+        district: 'New Cairo',
+        unitType: '4BR Villa',
+        budgetMin: 14_000_000,
+        budgetMax: 18_000_000,
+        paymentMode: 'cash',
+        downPayment: 16_000_000,
+        timelineDays: 30,
+      },
+      { Cookie: buyerCookie }
+    );
     assert.equal(goldBrief.status, 201);
     assert.equal(goldBrief.body.matchedBrokers.length, 3);
     assert.ok(
@@ -374,11 +436,14 @@ describe('Project VEIL Phase-1 MVP Backend — Full Split-Brain, AI Agents & Lif
     assert.equal(validBroker.status, 201);
     assert.equal(validBroker.body.broker.licenseVerified, true);
     const newBrokerId = validBroker.body.broker.id;
+    const newBrokerCookie = cookieFrom(validBroker);
 
     // Broker feed has anonymous briefs with ZERO buyer phone numbers
     const feed = await api<{ briefs: Array<Record<string, unknown>> }>(
       'GET',
-      `/api/brokers/${newBrokerId}/feed`
+      `/api/brokers/${newBrokerId}/feed`,
+      undefined,
+      { Cookie: newBrokerCookie }
     );
     assert.equal(feed.status, 200);
     assert.equal(JSON.stringify(feed.body).includes('+2010'), false);
@@ -397,20 +462,25 @@ describe('Project VEIL Phase-1 MVP Backend — Full Split-Brain, AI Agents & Lif
       };
       notesRedacted: boolean;
       complianceStrike: boolean;
-    }>('POST', '/api/proposals', {
-      briefId: 'BRF-CAI-4821',
-      brokerId: newBrokerId,
-      projectName: 'Mirage Flash Unit',
-      district: 'Fifth Settlement',
-      unitType: '3BR Apartment',
-      areaSqm: 200,
-      totalPrice: 7_400_000, // EGP 37,000/sqm — 50% below Fifth Settlement 74,000/sqm median!
-      downPayment: 740_000,
-      installmentYears: 10,
-      maintenanceFeePct: 12,
-      deliveryYear: 2028,
-      notes: 'Super urgent deal! WhatsApp me on 01098765432 to reserve.',
-    });
+    }>(
+      'POST',
+      '/api/proposals',
+      {
+        briefId: 'BRF-CAI-4821',
+        brokerId: newBrokerId,
+        projectName: 'Mirage Flash Unit',
+        district: 'Fifth Settlement',
+        unitType: '3BR Apartment',
+        areaSqm: 200,
+        totalPrice: 7_400_000, // EGP 37,000/sqm — 50% below Fifth Settlement 74,000/sqm median!
+        downPayment: 740_000,
+        installmentYears: 10,
+        maintenanceFeePct: 12,
+        deliveryYear: 2028,
+        notes: 'Super urgent deal! WhatsApp me on 01098765432 to reserve.',
+      },
+      { Cookie: newBrokerCookie }
+    );
     assert.equal(baitProposal.status, 201);
     assert.equal(baitProposal.body.proposal.aiAudit.baitPriceFlag, true);
     assert.ok(baitProposal.body.proposal.aiAudit.warnings.length >= 2);
@@ -419,20 +489,27 @@ describe('Project VEIL Phase-1 MVP Backend — Full Split-Brain, AI Agents & Lif
     assert.match(baitProposal.body.proposal.notes, /\[REDACTED BY VEIL SHIELD\]/);
     assert.equal(baitProposal.body.proposal.notes.includes('01098765432'), false);
 
+    const cairoBuyerCookie = await loginBuyerDemo('cairo');
     const listProposals = await api<{ proposals: Array<{ id: string }> }>(
       'GET',
-      '/api/briefs/BRF-CAI-4821/proposals'
+      '/api/briefs/BRF-CAI-4821/proposals',
+      undefined,
+      { Cookie: cairoBuyerCookie }
     );
     assert.equal(listProposals.status, 200);
     assert.ok(listProposals.body.proposals.length >= 3);
   });
 
   it('6. Real-Time Anti-Leakage Guardian (English, Arabic-Indic & WhatsApp) + Quiet Hours + Burn the Bridge (410)', async () => {
+    const buyerCookie = await loginBuyerDemo('cairo');
+    const broker2Cookie = await loginBrokerLicense('GOEIC-2022-7731');
+
     // Open a dedicated masked session for testing anti-leakage + burn
     const sessRes = await api<{ session: { id: string; proxyDid: string; status: string } }>(
       'POST',
       '/api/sessions',
-      { briefId: 'BRF-CAI-4821', brokerId: 'BRK-CAI-02' }
+      { briefId: 'BRF-CAI-4821', brokerId: 'BRK-CAI-02' },
+      { Cookie: buyerCookie }
     );
     assert.equal(sessRes.status, 201);
     const sessionId = sessRes.body.session.id;
@@ -449,7 +526,8 @@ describe('Project VEIL Phase-1 MVP Backend — Full Split-Brain, AI Agents & Lif
       {
         senderRole: 'broker',
         body: 'Hyde Park 3BR is 14,950,000 EGP for 205 sqm with 10% down payment over 8 years.',
-      }
+      },
+      { Cookie: broker2Cookie }
     );
     assert.equal(cleanMsg.status, 201);
     assert.equal(cleanMsg.body.message.redacted, false);
@@ -459,7 +537,8 @@ describe('Project VEIL Phase-1 MVP Backend — Full Split-Brain, AI Agents & Lif
     const leakEn = await api<{ message: { redacted: boolean; body: string }; complianceStrike: boolean }>(
       'POST',
       `/api/sessions/${sessionId}/messages`,
-      { senderRole: 'broker', body: 'Call me directly on 01012345678 for the floorplan.' }
+      { senderRole: 'broker', body: 'Call me directly on 01012345678 for the floorplan.' },
+      { Cookie: broker2Cookie }
     );
     assert.equal(leakEn.status, 201);
     assert.equal(leakEn.body.message.redacted, true);
@@ -471,10 +550,15 @@ describe('Project VEIL Phase-1 MVP Backend — Full Split-Brain, AI Agents & Lif
     const leakArDigits = await api<{
       message: { redacted: boolean; body: string };
       complianceStrike: boolean;
-    }>('POST', `/api/sessions/${sessionId}/messages`, {
-      senderRole: 'broker',
-      body: 'ممكن تكلمني على رقمي ٠١٠١٢٣٤٥٦٧٨ دلوقتي',
-    });
+    }>(
+      'POST',
+      `/api/sessions/${sessionId}/messages`,
+      {
+        senderRole: 'broker',
+        body: 'ممكن تكلمني على رقمي ٠١٠١٢٣٤٥٦٧٨ دلوقتي',
+      },
+      { Cookie: broker2Cookie }
+    );
     assert.equal(leakArDigits.status, 201);
     assert.equal(leakArDigits.body.message.redacted, true);
     assert.equal(leakArDigits.body.complianceStrike, true);
@@ -485,10 +569,15 @@ describe('Project VEIL Phase-1 MVP Backend — Full Split-Brain, AI Agents & Lif
     const leakWhatsapp = await api<{
       message: { redacted: boolean; body: string };
       complianceStrike: boolean;
-    }>('POST', `/api/sessions/${sessionId}/messages`, {
-      senderRole: 'broker',
-      body: 'ابعتلي واتساب على صفر واحد صفر واحد اتنين تلاتة',
-    });
+    }>(
+      'POST',
+      `/api/sessions/${sessionId}/messages`,
+      {
+        senderRole: 'broker',
+        body: 'ابعتلي واتساب على صفر واحد صفر واحد اتنين تلاتة',
+      },
+      { Cookie: broker2Cookie }
+    );
     assert.equal(leakWhatsapp.status, 201);
     assert.equal(leakWhatsapp.body.message.redacted, true);
     assert.equal(leakWhatsapp.body.complianceStrike, true);
@@ -503,7 +592,8 @@ describe('Project VEIL Phase-1 MVP Backend — Full Split-Brain, AI Agents & Lif
     const callOk = await api<{ connected: boolean; proxyDid: string; whisper: string }>(
       'POST',
       `/api/sessions/${sessionId}/call`,
-      { callerRole: 'broker', simulatedHour: 14 }
+      { callerRole: 'broker', simulatedHour: 14 },
+      { Cookie: broker2Cookie }
     );
     assert.equal(callOk.status, 200);
     assert.equal(callOk.body.connected, true);
@@ -513,18 +603,24 @@ describe('Project VEIL Phase-1 MVP Backend — Full Split-Brain, AI Agents & Lif
     const callQuiet = await api<{ connected: boolean; code: string }>(
       'POST',
       `/api/sessions/${sessionId}/call`,
-      { callerRole: 'broker', simulatedHour: 23 }
+      { callerRole: 'broker', simulatedHour: 23 },
+      { Cookie: broker2Cookie }
     );
     assert.equal(callQuiet.status, 403);
     assert.equal(callQuiet.body.code, 'QUIET_HOURS_ACTIVE');
 
-    // BURN THE BRIDGE (<200ms)
+    // BURN THE BRIDGE (<200ms) — strictly by owning buyer
     const burnRes = await api<{
       session: { status: string; burnedAt: string; burnLatencyMs: number };
       burnLatencyMs: number;
-    }>('POST', `/api/sessions/${sessionId}/burn`, {
-      reason: 'Pushy broker tried to leak WhatsApp off-platform',
-    });
+    }>(
+      'POST',
+      `/api/sessions/${sessionId}/burn`,
+      {
+        reason: 'Pushy broker tried to leak WhatsApp off-platform',
+      },
+      { Cookie: buyerCookie }
+    );
     assert.equal(burnRes.status, 200);
     assert.equal(burnRes.body.session.status, 'burned');
     assert.ok(burnRes.body.burnLatencyMs < 200, `Burn took ${burnRes.body.burnLatencyMs}ms (must be <200ms)`);
@@ -534,42 +630,58 @@ describe('Project VEIL Phase-1 MVP Backend — Full Split-Brain, AI Agents & Lif
     const redialRes = await api<{ error: string; code: string }>(
       'POST',
       `/api/sessions/${sessionId}/call`,
-      { callerRole: 'broker' }
+      { callerRole: 'broker' },
+      { Cookie: broker2Cookie }
     );
     assert.equal(redialRes.status, 410);
     assert.equal(redialRes.body.code, 'BRIDGE_BURNED');
 
     // Subsequent message attempt MUST also return HTTP 410 BRIDGE_BURNED
-    const msgAfterBurn = await api<{ code: string }>('POST', `/api/sessions/${sessionId}/messages`, {
-      senderRole: 'broker',
-      body: 'Are you still there?',
-    });
+    const msgAfterBurn = await api<{ code: string }>(
+      'POST',
+      `/api/sessions/${sessionId}/messages`,
+      {
+        senderRole: 'broker',
+        body: 'Are you still there?',
+      },
+      { Cookie: broker2Cookie }
+    );
     assert.equal(msgAfterBurn.status, 410);
     assert.equal(msgAfterBurn.body.code, 'BRIDGE_BURNED');
   });
 
   it('7. QR Viewing Check-In Silver Hold Release + 3-Strike Bait Auto-Suspension', async () => {
+    const dubaiBuyerCookie = await loginBuyerDemo('dubai');
+    const dubaiBrokerCookie = await loginBrokerLicense('RERA-48219');
+
     // 1) Release Silver refundable hold on seeded Dubai Silver buyer BUY-7104 via QR Viewing Pass
     const viewingRes = await api<{ viewing: { id: string; qrToken: string; status: string } }>(
       'POST',
       '/api/sessions/SES-DXB-7104/viewings',
-      { projectName: 'Park Horizon — Dubai Hills', scheduledAt: '2026-12-10T11:00:00Z' }
+      { projectName: 'Park Horizon — Dubai Hills', scheduledAt: '2026-12-10T11:00:00Z' },
+      { Cookie: dubaiBuyerCookie }
     );
     assert.equal(viewingRes.status, 201);
     const { id: viewingId, qrToken } = viewingRes.body.viewing;
 
     // Wrong QR token rejected
-    const badQr = await api('POST', `/api/viewings/${viewingId}/checkin`, {
-      role: 'broker',
-      qrToken: 'WRONG-TOKEN',
-    });
+    const badQr = await api(
+      'POST',
+      `/api/viewings/${viewingId}/checkin`,
+      {
+        role: 'broker',
+        qrToken: 'WRONG-TOKEN',
+      },
+      { Cookie: dubaiBrokerCookie }
+    );
     assert.equal(badQr.status, 403);
 
     // Broker checks in
     const brokerCheck = await api<{ viewing: { checkedInBroker: boolean; status: string } }>(
       'POST',
       `/api/viewings/${viewingId}/checkin`,
-      { role: 'broker', qrToken }
+      { role: 'broker', qrToken },
+      { Cookie: dubaiBrokerCookie }
     );
     assert.equal(brokerCheck.status, 200);
     assert.equal(brokerCheck.body.viewing.checkedInBroker, true);
@@ -580,11 +692,16 @@ describe('Project VEIL Phase-1 MVP Backend — Full Split-Brain, AI Agents & Lif
       viewing: { status: string; priceAccuracyConfirmed: boolean };
       buyer: { holdStatus: string };
       holdReleased: boolean;
-    }>('POST', `/api/viewings/${viewingId}/checkin`, {
-      role: 'buyer',
-      qrToken,
-      priceAccuracyConfirmed: true,
-    });
+    }>(
+      'POST',
+      `/api/viewings/${viewingId}/checkin`,
+      {
+        role: 'buyer',
+        qrToken,
+        priceAccuracyConfirmed: true,
+      },
+      { Cookie: dubaiBuyerCookie }
+    );
     assert.equal(buyerCheck.status, 200);
     assert.equal(buyerCheck.body.viewing.status, 'completed');
     assert.equal(buyerCheck.body.viewing.priceAccuracyConfirmed, true);
@@ -601,27 +718,39 @@ describe('Project VEIL Phase-1 MVP Backend — Full Split-Brain, AI Agents & Lif
       licenseNumber: 'RERA-88123',
     });
     const baitBrokerId = regBaitBroker.body.broker.id;
+    const baitBrokerCookie = cookieFrom(regBaitBroker);
 
-    const baitSess = await api<{ session: { id: string } }>('POST', '/api/sessions', {
-      briefId: 'BRF-DXB-7104',
-      brokerId: baitBrokerId,
-    });
+    const baitSess = await api<{ session: { id: string } }>(
+      'POST',
+      '/api/sessions',
+      {
+        briefId: 'BRF-DXB-7104',
+        brokerId: baitBrokerId,
+      },
+      { Cookie: dubaiBuyerCookie }
+    );
     const baitSessionId = baitSess.body.session.id;
 
     for (let strikeNum = 1; strikeNum <= 3; strikeNum++) {
       const vw = await api<{ viewing: { id: string; qrToken: string } }>(
         'POST',
         `/api/sessions/${baitSessionId}/viewings`,
-        { projectName: `Bait Unit #${strikeNum}`, scheduledAt: `2026-12-1${strikeNum}T10:00:00Z` }
+        { projectName: `Bait Unit #${strikeNum}`, scheduledAt: `2026-12-1${strikeNum}T10:00:00Z` },
+        { Cookie: dubaiBuyerCookie }
       );
       const chk = await api<{
         broker: { suspended: boolean };
         brokerAutoSuspended: boolean;
-      }>('POST', `/api/viewings/${vw.body.viewing.id}/checkin`, {
-        role: 'buyer',
-        qrToken: vw.body.viewing.qrToken,
-        priceAccuracyConfirmed: false,
-      });
+      }>(
+        'POST',
+        `/api/viewings/${vw.body.viewing.id}/checkin`,
+        {
+          role: 'buyer',
+          qrToken: vw.body.viewing.qrToken,
+          priceAccuracyConfirmed: false,
+        },
+        { Cookie: dubaiBuyerCookie }
+      );
       assert.equal(chk.status, 200);
       if (strikeNum < 3) {
         assert.equal(chk.body.broker.suspended, false);
@@ -633,24 +762,31 @@ describe('Project VEIL Phase-1 MVP Backend — Full Split-Brain, AI Agents & Lif
     }
 
     // Auto-suspended broker is blocked from submitting new proposals
-    const blockedProp = await api<{ code: string }>('POST', '/api/proposals', {
-      briefId: 'BRF-DXB-7104',
-      brokerId: baitBrokerId,
-      projectName: 'Blocked Unit',
-      district: 'Dubai Marina',
-      unitType: '2BR Apartment',
-      areaSqm: 120,
-      totalPrice: 2_900_000,
-      downPayment: 580_000,
-      installmentYears: 5,
-      maintenanceFeePct: 5,
-      deliveryYear: 2027,
-    });
+    const blockedProp = await api<{ code: string }>(
+      'POST',
+      '/api/proposals',
+      {
+        briefId: 'BRF-DXB-7104',
+        brokerId: baitBrokerId,
+        projectName: 'Blocked Unit',
+        district: 'Dubai Marina',
+        unitType: '2BR Apartment',
+        areaSqm: 120,
+        totalPrice: 2_900_000,
+        downPayment: 580_000,
+        installmentYears: 5,
+        maintenanceFeePct: 5,
+        deliveryYear: 2027,
+      },
+      { Cookie: baitBrokerCookie }
+    );
     assert.equal(blockedProp.status, 403);
     assert.equal(blockedProp.body.code, 'BROKER_SUSPENDED');
   });
 
   it('8. Smart Reveal (Vault-Only Encrypted KYC + Master Certificate) & Double-Blind Review Reveal', async () => {
+    const cairoBuyerCookie = await loginBuyerDemo('cairo');
+    const cairoBrokerCookie = await loginBrokerLicense('GOEIC-2023-4102');
     const secretName = 'Tarek Mahmoud SecretLegalName';
     const secretNatId = '29001012109988';
 
@@ -664,12 +800,17 @@ describe('Project VEIL Phase-1 MVP Backend — Full Split-Brain, AI Agents & Lif
         developerCommissionAmount: number;
         buyerClosingPerks: string[];
       };
-    }>('POST', '/api/sessions/SES-CAI-4821/smart-reveal', {
-      legalFullName: secretName,
-      nationalIdOrPassport: secretNatId,
-      unitCode: 'MV-PARC-B14-302',
-      agreedPrice: 14_200_000,
-    });
+    }>(
+      'POST',
+      '/api/sessions/SES-CAI-4821/smart-reveal',
+      {
+        legalFullName: secretName,
+        nationalIdOrPassport: secretNatId,
+        unitCode: 'MV-PARC-B14-302',
+        agreedPrice: 14_200_000,
+      },
+      { Cookie: cairoBuyerCookie }
+    );
     assert.equal(revealRes.status, 201);
     assert.equal(revealRes.body.session.status, 'revealed');
     assert.match(revealRes.body.certificate.certId, /^CERT-VEIL-CAIRO-/);
@@ -701,12 +842,17 @@ describe('Project VEIL Phase-1 MVP Backend — Full Split-Brain, AI Agents & Lif
         buyerRating?: unknown;
         brokerRating?: unknown;
       };
-    }>('POST', '/api/sessions/SES-CAI-4821/reviews', {
-      role: 'buyer',
-      score: 5,
-      flags: { accuratePricing: true, zeroPushiness: true },
-      comment: 'Transparent numbers and zero spam.',
-    });
+    }>(
+      'POST',
+      '/api/sessions/SES-CAI-4821/reviews',
+      {
+        role: 'buyer',
+        score: 5,
+        flags: { accuratePricing: true, zeroPushiness: true },
+        comment: 'Transparent numbers and zero spam.',
+      },
+      { Cookie: cairoBuyerCookie }
+    );
     assert.equal(buyerRev.status, 200);
     assert.equal(buyerRev.body.review.buyerSubmitted, true);
     assert.equal(buyerRev.body.review.brokerSubmitted, false);
@@ -717,7 +863,7 @@ describe('Project VEIL Phase-1 MVP Backend — Full Split-Brain, AI Agents & Lif
     // Session GET also keeps review hidden before 2nd party submits
     const sessionCheck = await api<{
       review: { revealed: boolean; buyerRating?: unknown; brokerRating?: unknown };
-    }>('GET', '/api/sessions/SES-CAI-4821');
+    }>('GET', '/api/sessions/SES-CAI-4821', undefined, { Cookie: cairoBuyerCookie });
     assert.equal(sessionCheck.status, 200);
     assert.equal(sessionCheck.body.review.revealed, false);
     assert.equal(sessionCheck.body.review.buyerRating, undefined);
@@ -731,12 +877,17 @@ describe('Project VEIL Phase-1 MVP Backend — Full Split-Brain, AI Agents & Lif
         buyerRating?: { score: number; comment: string };
         brokerRating?: { score: number; comment: string };
       };
-    }>('POST', '/api/sessions/SES-CAI-4821/reviews', {
-      role: 'broker',
-      score: 5,
-      flags: { clearRequirements: true, respectful: true },
-      comment: 'Decisive Gold buyer with verified budget band.',
-    });
+    }>(
+      'POST',
+      '/api/sessions/SES-CAI-4821/reviews',
+      {
+        role: 'broker',
+        score: 5,
+        flags: { clearRequirements: true, respectful: true },
+        comment: 'Decisive Gold buyer with verified budget band.',
+      },
+      { Cookie: cairoBrokerCookie }
+    );
     assert.equal(brokerRev.status, 200);
     assert.equal(brokerRev.body.review.buyerSubmitted, true);
     assert.equal(brokerRev.body.review.brokerSubmitted, true);
@@ -746,6 +897,7 @@ describe('Project VEIL Phase-1 MVP Backend — Full Split-Brain, AI Agents & Lif
   });
 
   it('9. Internal Ops Overview Split-Brain Verification & Broker Suspend Toggle', async () => {
+    const opsCookie = await loginOpsDemo();
     const opsRes = await api<{
       splitBrainVerified: boolean;
       metrics: { totalBuyers: number; revealedDeals: number; burnedSessions: number };
@@ -757,7 +909,7 @@ describe('Project VEIL Phase-1 MVP Backend — Full Split-Brain, AI Agents & Lif
         kycRecords: Array<{ certId: string; retentionYears: number }>;
       };
       certificates: Array<{ certId: string }>;
-    }>('GET', '/api/ops/overview');
+    }>('GET', '/api/ops/overview', undefined, { Cookie: opsCookie });
 
     assert.equal(opsRes.status, 200);
     assert.equal(opsRes.body.splitBrainVerified, true);
@@ -779,7 +931,8 @@ describe('Project VEIL Phase-1 MVP Backend — Full Split-Brain, AI Agents & Lif
     const susp = await api<{ broker: { suspended: boolean } }>(
       'POST',
       '/api/ops/brokers/BRK-CAI-06/suspend',
-      { suspended: true, reason: 'Ops audit review' }
+      { suspended: true, reason: 'Ops audit review' },
+      { Cookie: opsCookie }
     );
     assert.equal(susp.status, 200);
     assert.equal(susp.body.broker.suspended, true);
@@ -787,7 +940,8 @@ describe('Project VEIL Phase-1 MVP Backend — Full Split-Brain, AI Agents & Lif
     const reinstate = await api<{ broker: { suspended: boolean } }>(
       'POST',
       '/api/ops/brokers/BRK-CAI-06/suspend',
-      { suspended: false, reason: 'Cleared after compliance training' }
+      { suspended: false, reason: 'Cleared after compliance training' },
+      { Cookie: opsCookie }
     );
     assert.equal(reinstate.status, 200);
     assert.equal(reinstate.body.broker.suspended, false);
@@ -831,12 +985,18 @@ describe('Project VEIL Phase-1 MVP Backend — Full Split-Brain, AI Agents & Lif
     assert.equal(validateBrokerLicense('REGA_FAL', 'BAD-99').valid, false);
 
     // Duplicate Smart Reveal returns 409 cleanly
-    const dupReveal = await api<{ code: string }>('POST', '/api/sessions/SES-CAI-4821/smart-reveal', {
-      legalFullName: 'Duplicate Check Name',
-      nationalIdOrPassport: '29901011234567',
-      unitCode: 'MV-PARC-B14-302',
-      agreedPrice: 14_200_000,
-    });
+    const cairoBuyerCookie = await loginBuyerDemo('cairo');
+    const dupReveal = await api<{ code: string }>(
+      'POST',
+      '/api/sessions/SES-CAI-4821/smart-reveal',
+      {
+        legalFullName: 'Duplicate Check Name',
+        nationalIdOrPassport: '29901011234567',
+        unitCode: 'MV-PARC-B14-302',
+        agreedPrice: 14_200_000,
+      },
+      { Cookie: cairoBuyerCookie }
+    );
     assert.equal(dupReveal.status, 409);
     assert.equal(dupReveal.body.code, 'ALREADY_REVEALED');
 
@@ -880,35 +1040,53 @@ describe('Project VEIL Phase-1 MVP Backend — Full Split-Brain, AI Agents & Lif
     assert.equal(instance.vaultCrypto.verifySessionToken(validToken)?.actorId, 'BUY-4821');
 
     // 3) Inverted Gold BPI budget band rejected with 400
-    const badBand = await api<{ code: string }>('POST', '/api/buyers/BUY-4821/verify-bpi', {
-      targetTier: 'gold',
-      budgetBandMin: 20_000_000,
-      budgetBandMax: 10_000_000,
-    });
+    const cairoBuyerCookie = await loginBuyerDemo('cairo');
+    const dubaiBrokerCookie = await loginBrokerLicense('RERA-48219');
+
+    const badBand = await api<{ code: string }>(
+      'POST',
+      '/api/buyers/BUY-4821/verify-bpi',
+      {
+        targetTier: 'gold',
+        budgetBandMin: 20_000_000,
+        budgetBandMax: 10_000_000,
+      },
+      { Cookie: cairoBuyerCookie }
+    );
     assert.equal(badBand.status, 400);
     assert.equal(badBand.body.code, 'VALIDATION_ERROR');
 
     // 4) Cross-market proposal & session rejected (Dubai broker on Cairo brief)
-    const crossProp = await api<{ code: string }>('POST', '/api/proposals', {
-      briefId: 'BRF-CAI-4821',
-      brokerId: 'BRK-DXB-01',
-      projectName: 'Cross Market Test',
-      district: 'Dubai Hills',
-      unitType: '3BR Apartment',
-      areaSqm: 180,
-      totalPrice: 3_000_000,
-      downPayment: 600_000,
-      installmentYears: 5,
-      maintenanceFeePct: 5,
-      deliveryYear: 2027,
-    });
+    const crossProp = await api<{ code: string }>(
+      'POST',
+      '/api/proposals',
+      {
+        briefId: 'BRF-CAI-4821',
+        brokerId: 'BRK-DXB-01',
+        projectName: 'Cross Market Test',
+        district: 'Dubai Hills',
+        unitType: '3BR Apartment',
+        areaSqm: 180,
+        totalPrice: 3_000_000,
+        downPayment: 600_000,
+        installmentYears: 5,
+        maintenanceFeePct: 5,
+        deliveryYear: 2027,
+      },
+      { Cookie: dubaiBrokerCookie }
+    );
     assert.equal(crossProp.status, 400);
     assert.equal(crossProp.body.code, 'MARKET_MISMATCH');
 
-    const crossSess = await api<{ code: string }>('POST', '/api/sessions', {
-      briefId: 'BRF-CAI-4821',
-      brokerId: 'BRK-DXB-01',
-    });
+    const crossSess = await api<{ code: string }>(
+      'POST',
+      '/api/sessions',
+      {
+        briefId: 'BRF-CAI-4821',
+        brokerId: 'BRK-DXB-01',
+      },
+      { Cookie: cairoBuyerCookie }
+    );
     assert.equal(crossSess.status, 400);
     assert.equal(crossSess.body.code, 'MARKET_MISMATCH');
 
@@ -924,16 +1102,22 @@ describe('Project VEIL Phase-1 MVP Backend — Full Split-Brain, AI Agents & Lif
     assert.equal(idempBroker.status, 201);
     const idempBrokerId = idempBroker.body.broker.id;
 
-    const idempSess = await api<{ session: { id: string } }>('POST', '/api/sessions', {
-      briefId: 'BRF-CAI-4821',
-      brokerId: idempBrokerId,
-    });
+    const idempSess = await api<{ session: { id: string } }>(
+      'POST',
+      '/api/sessions',
+      {
+        briefId: 'BRF-CAI-4821',
+        brokerId: idempBrokerId,
+      },
+      { Cookie: cairoBuyerCookie }
+    );
     assert.equal(idempSess.status, 201);
 
     const idempVw = await api<{ viewing: { id: string; qrToken: string } }>(
       'POST',
       `/api/sessions/${idempSess.body.session.id}/viewings`,
-      { projectName: 'Idempotency Check Unit', scheduledAt: '2026-12-20T12:00:00Z' }
+      { projectName: 'Idempotency Check Unit', scheduledAt: '2026-12-20T12:00:00Z' },
+      { Cookie: cairoBuyerCookie }
     );
     assert.equal(idempVw.status, 201);
 
@@ -942,7 +1126,8 @@ describe('Project VEIL Phase-1 MVP Backend — Full Split-Brain, AI Agents & Lif
       const r = await api<{ broker: { complianceStrikes: number; suspended: boolean } }>(
         'POST',
         `/api/viewings/${idempVw.body.viewing.id}/checkin`,
-        { role: 'buyer', qrToken: idempVw.body.viewing.qrToken, priceAccuracyConfirmed: false }
+        { role: 'buyer', qrToken: idempVw.body.viewing.qrToken, priceAccuracyConfirmed: false },
+        { Cookie: cairoBuyerCookie }
       );
       assert.equal(r.status, 200);
       assert.equal(r.body.broker.complianceStrikes, 1);
@@ -1376,5 +1561,276 @@ describe('Project VEIL Phase-1 MVP Backend — Full Split-Brain, AI Agents & Lif
       spaInstance.close();
       fs.rmSync(spaTempDir, { recursive: true, force: true });
     }
+  });
+
+  it('16. Full Authentication Lifecycle (Buyer OTP, Advisor License, Ops Passkey, Logout & Strict Prod Demo Lock)', async () => {
+    // 1) Unauthenticated /api/auth/me -> public
+    const anonMe = await api<{ authenticated: boolean; role: string; actorId: string | null; demoMode: boolean }>(
+      'GET',
+      '/api/auth/me'
+    );
+    assert.equal(anonMe.status, 200);
+    assert.equal(anonMe.body.authenticated, false);
+    assert.equal(anonMe.body.role, 'public');
+    assert.equal(anonMe.body.actorId, null);
+    assert.equal(anonMe.body.demoMode, true);
+
+    // 2) Buyer 2-step OTP flow (wrong OTP -> 401, valid OTP -> 201 + httpOnly cookie)
+    const otpPhone = '+201077771234';
+    const reqOtp = await api<{ ok: boolean; demoOtpHint?: string }>(
+      'POST',
+      '/api/auth/buyer/request-otp',
+      { phone: otpPhone, market: 'cairo' }
+    );
+    assert.equal(reqOtp.status, 200);
+    assert.equal(reqOtp.body.ok, true);
+    assert.equal(reqOtp.body.demoOtpHint, '123456');
+
+    const badOtp = await api<{ code: string }>('POST', '/api/auth/buyer/verify-otp', {
+      phone: otpPhone,
+      market: 'cairo',
+      otp: '999999',
+    });
+    assert.equal(badOtp.status, 401);
+    assert.equal(badOtp.body.code, 'INVALID_OTP');
+
+    const goodOtp = await api<{
+      authenticated: boolean;
+      role: string;
+      actorId: string;
+      buyer: { blindBuyerId: string };
+      isNew: boolean;
+    }>('POST', '/api/auth/buyer/verify-otp', {
+      phone: otpPhone,
+      market: 'cairo',
+      otp: '123456',
+      quietHours: { start: '23:00', end: '08:00' },
+    });
+    assert.equal(goodOtp.status, 201);
+    assert.equal(goodOtp.body.authenticated, true);
+    assert.equal(goodOtp.body.role, 'buyer');
+    assert.equal(goodOtp.body.isNew, true);
+    const otpCookie = cookieFrom(goodOtp);
+
+    const buyerMe = await api<{ authenticated: boolean; role: string; actorId: string }>(
+      'GET',
+      '/api/auth/me',
+      undefined,
+      { Cookie: otpCookie }
+    );
+    assert.equal(buyerMe.status, 200);
+    assert.equal(buyerMe.body.authenticated, true);
+    assert.equal(buyerMe.body.role, 'buyer');
+    assert.equal(buyerMe.body.actorId, goodOtp.body.buyer.blindBuyerId);
+
+    // 3) Logout clears session cookie
+    const logoutRes = await api<{ ok: boolean; role: string }>('POST', '/api/auth/logout', {}, { Cookie: otpCookie });
+    assert.equal(logoutRes.status, 200);
+    assert.equal(logoutRes.body.ok, true);
+    assert.match(logoutRes.headers.get('set-cookie') ?? '', /veil_session=;/);
+
+    // 4) Advisor license login (wrong license -> 401, valid -> 200 + broker cookie)
+    const badBroker = await api<{ code: string }>('POST', '/api/auth/broker/login', {
+      licenseNumber: 'GOEIC-0000-0000',
+    });
+    assert.equal(badBroker.status, 401);
+    assert.equal(badBroker.body.code, 'INVALID_CREDENTIALS');
+
+    const goodBroker = await api<{ authenticated: boolean; role: string; actorId: string }>(
+      'POST',
+      '/api/auth/broker/login',
+      { licenseNumber: 'GOEIC-2023-4102', passcode: 'BEITEZNAK-2026' }
+    );
+    assert.equal(goodBroker.status, 200);
+    assert.equal(goodBroker.body.role, 'broker');
+    assert.equal(goodBroker.body.actorId, 'BRK-CAI-01');
+    const brokerCookie = cookieFrom(goodBroker);
+
+    const brokerMe = await api<{ authenticated: boolean; role: string; actorId: string }>(
+      'GET',
+      '/api/auth/me',
+      undefined,
+      { Cookie: brokerCookie }
+    );
+    assert.equal(brokerMe.status, 200);
+    assert.equal(brokerMe.body.role, 'broker');
+    assert.equal(brokerMe.body.actorId, 'BRK-CAI-01');
+
+    // 5) Ops login (wrong passkey -> 403, valid -> 200 + ops cookie)
+    const badOps = await api<{ code: string }>('POST', '/api/auth/ops/login', { passkey: 'wrong-key' });
+    assert.equal(badOps.status, 403);
+    assert.equal(badOps.body.code, 'OPS_AUTH_FORBIDDEN');
+
+    const goodOps = await api<{ authenticated: boolean; role: string }>('POST', '/api/auth/ops/login', {
+      passkey: 'BEITEZNAK-OPS',
+    });
+    assert.equal(goodOps.status, 200);
+    assert.equal(goodOps.body.role, 'ops');
+    const opsCookie = cookieFrom(goodOps);
+
+    const opsMe = await api<{ authenticated: boolean; role: string }>('GET', '/api/auth/me', undefined, {
+      Cookie: opsCookie,
+    });
+    assert.equal(opsMe.status, 200);
+    assert.equal(opsMe.body.role, 'ops');
+
+    // 6) Strict non-demo mode blocks /api/auth/*/demo and demo Ops passkey
+    const strictTempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'veil-strict-auth-'));
+    const strictKey = crypto.randomBytes(32).toString('hex');
+    const strictOpsSecret = `ops-secret-${crypto.randomBytes(18).toString('base64url')}`;
+    const strictInst = createApp({
+      coreDbPath: path.join(strictTempDir, 'core_zero_pii.db'),
+      vaultDbPath: path.join(strictTempDir, 'privacy_vault_encrypted.db'),
+      vaultMasterKeyHex: strictKey,
+      opsAdminKey: strictOpsSecret,
+      demoMode: false,
+      serveClient: false,
+      silentLogs: true,
+    });
+    const strictSrv = strictInst.app.listen(0);
+    try {
+      await new Promise<void>((resolve) => strictSrv.once('listening', resolve));
+      const addr = strictSrv.address();
+      assert.ok(addr && typeof addr === 'object');
+      const strictUrl = `http://127.0.0.1:${addr.port}`;
+
+      const meStrict = await (await fetch(`${strictUrl}/api/auth/me`)).json() as { demoMode: boolean };
+      assert.equal(meStrict.demoMode, false);
+
+      const blockedBuyerDemo = await fetch(`${strictUrl}/api/auth/buyer/demo`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ market: 'cairo' }),
+      });
+      assert.equal(blockedBuyerDemo.status, 403);
+
+      const blockedBrokerDemo = await fetch(`${strictUrl}/api/auth/broker/demo`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ market: 'cairo' }),
+      });
+      assert.equal(blockedBrokerDemo.status, 403);
+
+      const blockedOpsDemo = await fetch(`${strictUrl}/api/auth/ops/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ passkey: 'BEITEZNAK-OPS' }),
+      });
+      assert.equal(blockedOpsDemo.status, 403);
+
+      const allowedOpsReal = await fetch(`${strictUrl}/api/auth/ops/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ passkey: strictOpsSecret }),
+      });
+      assert.equal(allowedOpsReal.status, 200);
+    } finally {
+      await new Promise<void>((resolve) => strictSrv.close(() => resolve()));
+      strictInst.close();
+      fs.rmSync(strictTempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('17. Strict Cross-Role RBAC Penetration Suite (Public, Buyer, Broker, Ops Isolation)', async () => {
+    const cairoBuyerCookie = await loginBuyerDemo('cairo'); // BUY-4821
+    const dubaiBuyerCookie = await loginBuyerDemo('dubai'); // BUY-7104
+    const cairoBroker1Cookie = await loginBrokerLicense('GOEIC-2023-4102'); // BRK-CAI-01
+    const cairoBroker2Cookie = await loginBrokerLicense('GOEIC-2022-7731'); // BRK-CAI-02
+    const opsCookie = await loginOpsDemo();
+
+    // A) Public (unauthenticated) MUST receive 401 on ALL private endpoints
+    assert.equal((await api('GET', '/api/buyers/BUY-4821')).status, 401);
+    assert.equal((await api('POST', '/api/buyers/BUY-4821/verify-bpi', { targetTier: 'silver' })).status, 401);
+    assert.equal((await api('POST', '/api/ai/concierge/parse', { message: '3BR in New Cairo', market: 'cairo' })).status, 401);
+    assert.equal((await api('GET', '/api/brokers/BRK-CAI-01/feed')).status, 401);
+    assert.equal((await api('GET', '/api/briefs/BRF-CAI-4821/proposals')).status, 401);
+    assert.equal((await api('GET', '/api/sessions/SES-CAI-4821')).status, 401);
+    assert.equal((await api('POST', '/api/sessions/SES-CAI-4821/burn', { reason: 'test' })).status, 401);
+    assert.equal((await api('GET', '/api/ops/overview')).status, 401);
+
+    // Public CAN still read public stats & broker directory
+    assert.equal((await api('GET', '/api/public/stats?market=cairo')).status, 200);
+    assert.equal((await api('GET', '/api/brokers?market=cairo')).status, 200);
+
+    // B) Buyer BUY-4821 CANNOT access other buyers, brokers, or Ops
+    assert.equal((await api('GET', '/api/buyers/BUY-7104', undefined, { Cookie: cairoBuyerCookie })).status, 403);
+    assert.equal((await api('POST', '/api/buyers/BUY-7104/verify-bpi', { targetTier: 'silver' }, { Cookie: cairoBuyerCookie })).status, 403);
+    assert.equal((await api('GET', '/api/brokers/BRK-CAI-01/feed', undefined, { Cookie: cairoBuyerCookie })).status, 403);
+    assert.equal((await api('GET', '/api/briefs/BRF-DXB-7104/proposals', undefined, { Cookie: cairoBuyerCookie })).status, 403);
+    assert.equal((await api('GET', '/api/sessions/SES-DXB-7104', undefined, { Cookie: cairoBuyerCookie })).status, 403);
+    assert.equal((await api('GET', '/api/ops/overview', undefined, { Cookie: cairoBuyerCookie })).status, 403);
+
+    // Buyer cannot spoof senderRole: 'broker' in own session
+    const buyerSpoofMsg = await api<{ code: string }>(
+      'POST',
+      '/api/sessions/SES-DXB-7104/messages',
+      { senderRole: 'broker', body: 'Impersonating advisor' },
+      { Cookie: dubaiBuyerCookie }
+    );
+    assert.equal(buyerSpoofMsg.status, 403);
+    assert.equal(buyerSpoofMsg.body.code, 'ROLE_SPOOF_FORBIDDEN');
+
+    // C) Broker BRK-CAI-01 CANNOT access buyer sanctuary, other brokers, buyer-only actions, or Ops
+    assert.equal((await api('GET', '/api/buyers/BUY-4821', undefined, { Cookie: cairoBroker1Cookie })).status, 403);
+    assert.equal(
+      (await api('POST', '/api/ai/concierge/parse', { message: '3BR in New Cairo', market: 'cairo' }, { Cookie: cairoBroker1Cookie })).status,
+      403
+    );
+    assert.equal((await api('GET', '/api/brokers/BRK-CAI-02/feed', undefined, { Cookie: cairoBroker1Cookie })).status, 403);
+    assert.equal(
+      (await api('POST', '/api/sessions', { briefId: 'BRF-CAI-4821', brokerId: 'BRK-CAI-01' }, { Cookie: cairoBroker1Cookie })).status,
+      403
+    );
+    assert.equal(
+      (await api('POST', '/api/sessions/SES-CAI-4821/burn', { reason: 'broker cannot burn' }, { Cookie: cairoBroker1Cookie })).status,
+      403
+    );
+    assert.equal(
+      (
+        await api(
+          'POST',
+          '/api/sessions/SES-CAI-4821/smart-reveal',
+          { legalFullName: 'Fake', nationalIdOrPassport: '123456', unitCode: 'U1', agreedPrice: 1000 },
+          { Cookie: cairoBroker1Cookie }
+        )
+      ).status,
+      403
+    );
+    assert.equal((await api('GET', '/api/ops/overview', undefined, { Cookie: cairoBroker1Cookie })).status, 403);
+
+    // Broker cannot spoof senderRole: 'buyer'
+    const brokerSpoofMsg = await api<{ code: string }>(
+      'POST',
+      '/api/sessions/SES-CAI-4821/messages',
+      { senderRole: 'buyer', body: 'Impersonating buyer' },
+      { Cookie: cairoBroker1Cookie }
+    );
+    assert.equal(brokerSpoofMsg.status, 403);
+    assert.equal(brokerSpoofMsg.body.code, 'ROLE_SPOOF_FORBIDDEN');
+
+    // Rival Broker BRK-CAI-02 viewing brief proposals sees ONLY their own proposals (never BRK-CAI-01's!)
+    const rivalView = await api<{ proposals: Array<{ brokerId: string }> }>(
+      'GET',
+      '/api/briefs/BRF-CAI-4821/proposals',
+      undefined,
+      { Cookie: cairoBroker2Cookie }
+    );
+    assert.equal(rivalView.status, 200);
+    assert.ok(rivalView.body.proposals.length >= 1);
+    assert.ok(
+      rivalView.body.proposals.every((p) => p.brokerId === 'BRK-CAI-02'),
+      'Rival broker must never see competing brokers proposals'
+    );
+
+    // D) Ops Officer can audit Vault but CANNOT impersonate buyer/broker operational mutations
+    assert.equal((await api('GET', '/api/ops/overview', undefined, { Cookie: opsCookie })).status, 200);
+    assert.equal(
+      (await api('POST', '/api/sessions/SES-DXB-7104/burn', { reason: 'ops cannot burn' }, { Cookie: opsCookie })).status,
+      403
+    );
+    assert.equal(
+      (await api('GET', '/api/brokers/BRK-CAI-01/feed', undefined, { Cookie: opsCookie })).status,
+      403
+    );
   });
 });

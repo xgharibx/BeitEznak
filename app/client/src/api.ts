@@ -1,6 +1,8 @@
 import type {
+  AuthMeResponse,
   Broker,
   BrokerFeedResponse,
+  BrokerTier,
   BurnSessionResponse,
   BuyerProfile,
   BuyerWorkspaceResponse,
@@ -37,21 +39,13 @@ export class ApiError extends Error {
   }
 }
 
-interface RequestOptions extends RequestInit {
-  demoActor?: string;
-}
-
-async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const { demoActor, headers, ...rest } = options;
+async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const { headers, ...rest } = options;
 
   const mergedHeaders: Record<string, string> = {
     'Content-Type': 'application/json',
     ...(headers as Record<string, string> | undefined),
   };
-
-  if (demoActor) {
-    mergedHeaders['X-Demo-Actor'] = demoActor;
-  }
 
   let res: Response;
   try {
@@ -62,7 +56,7 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
     });
   } catch {
     throw new ApiError(
-      'Unable to reach the VEIL API server at localhost:4000. Verify the backend is running.',
+      'Unable to reach the BeitEznak server. Please check your connection and try again.',
       0,
       'NETWORK_ERROR',
     );
@@ -95,6 +89,80 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
 }
 
 export const api = {
+  // Authentication & Role Sessions (Signed httpOnly Cookies)
+  getMe(): Promise<AuthMeResponse> {
+    return request<AuthMeResponse>('/api/auth/me');
+  },
+
+  requestBuyerOtp(body: {
+    phone: string;
+    market: Market;
+  }): Promise<{ ok: boolean; expiresInSeconds: number; demoOtpHint?: string }> {
+    return request<{ ok: boolean; expiresInSeconds: number; demoOtpHint?: string }>(
+      '/api/auth/buyer/request-otp',
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      },
+    );
+  },
+
+  verifyBuyerOtp(body: {
+    phone: string;
+    market: Market;
+    otp: string;
+    quietHours?: { start: string; end: string };
+  }): Promise<AuthMeResponse & { buyer: BuyerProfile; isNew: boolean }> {
+    return request<AuthMeResponse & { buyer: BuyerProfile; isNew: boolean }>(
+      '/api/auth/buyer/verify-otp',
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      },
+    );
+  },
+
+  demoBuyerLogin(market: Market): Promise<AuthMeResponse & { buyer: BuyerProfile }> {
+    return request<AuthMeResponse & { buyer: BuyerProfile }>('/api/auth/buyer/demo', {
+      method: 'POST',
+      body: JSON.stringify({ market }),
+    });
+  },
+
+  brokerLogin(body: {
+    licenseNumber: string;
+    passcode?: string;
+  }): Promise<AuthMeResponse & { broker: Broker }> {
+    return request<AuthMeResponse & { broker: Broker }>('/api/auth/broker/login', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  },
+
+  demoBrokerLogin(
+    market: Market,
+    tier?: BrokerTier,
+  ): Promise<AuthMeResponse & { broker: Broker }> {
+    return request<AuthMeResponse & { broker: Broker }>('/api/auth/broker/demo', {
+      method: 'POST',
+      body: JSON.stringify({ market, ...(tier ? { tier } : {}) }),
+    });
+  },
+
+  opsLogin(body: { passkey: string }): Promise<AuthMeResponse> {
+    return request<AuthMeResponse>('/api/auth/ops/login', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  },
+
+  logout(): Promise<{ ok: boolean; authenticated: false; role: 'public' }> {
+    return request<{ ok: boolean; authenticated: false; role: 'public' }>('/api/auth/logout', {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
+  },
+
   // Health & Public Transparency
   getHealth(): Promise<HealthResponse> {
     return request<HealthResponse>('/api/health');
@@ -119,7 +187,6 @@ export const api = {
   getBuyerWorkspace(blindBuyerId: string): Promise<BuyerWorkspaceResponse> {
     return request<BuyerWorkspaceResponse>(
       `/api/buyers/${encodeURIComponent(blindBuyerId)}`,
-      { demoActor: `buyer:${blindBuyerId}` },
     );
   },
 
@@ -144,7 +211,6 @@ export const api = {
       {
         method: 'POST',
         body: JSON.stringify(body),
-        demoActor: `buyer:${blindBuyerId}`,
       },
     );
   },
@@ -169,7 +235,6 @@ export const api = {
       {
         method: 'POST',
         body: JSON.stringify(body),
-        demoActor: `buyer:${blindBuyerId}`,
       },
     );
   },
@@ -197,7 +262,6 @@ export const api = {
   async getBrokerFeed(brokerId: string): Promise<BrokerFeedResponse> {
     const raw = await request<Record<string, unknown>>(
       `/api/brokers/${encodeURIComponent(brokerId)}/feed`,
-      { demoActor: `broker:${brokerId}` },
     );
     return {
       broker: raw.broker as Broker | undefined,
@@ -224,7 +288,6 @@ export const api = {
     return request<{ proposal: Proposal; notesRedacted?: boolean; complianceStrike?: boolean }>('/api/proposals', {
       method: 'POST',
       body: JSON.stringify(body),
-      demoActor: `broker:${body.brokerId}`,
     });
   },
 
@@ -361,9 +424,7 @@ export const api = {
 
   // Ops & Split-Brain Audit Console
   getOpsOverview(): Promise<OpsOverviewResponse> {
-    return request<OpsOverviewResponse>('/api/ops/overview', {
-      demoActor: 'ops:admin',
-    });
+    return request<OpsOverviewResponse>('/api/ops/overview');
   },
 
   toggleBrokerSuspension(
@@ -375,7 +436,6 @@ export const api = {
       {
         method: 'POST',
         body: JSON.stringify(body),
-        demoActor: 'ops:admin',
       },
     );
   },

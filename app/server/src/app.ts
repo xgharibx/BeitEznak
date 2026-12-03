@@ -28,6 +28,7 @@ import {
   genericErrorHandler,
   zeroPiiRequestLogger,
 } from './middleware/security.js';
+import { createAuthRoutes } from './routes/authRoutes.js';
 import { createBrokerRoutes } from './routes/brokerRoutes.js';
 import { createBuyerRoutes } from './routes/buyerRoutes.js';
 import { createOpsRoutes } from './routes/opsRoutes.js';
@@ -50,6 +51,7 @@ export interface CreateAppOptions {
   vaultMasterKeyHex?: string;
   opsAdminKey?: string;
   webhookHmacSecret?: string;
+  demoMode?: boolean;
   serveClient?: boolean;
   clientDistDir?: string;
   telecomProvider?: TelecomProviderType;
@@ -83,11 +85,17 @@ export function createApp(options: CreateAppOptions = {}): VeilAppInstance {
     VEIL_VAULT_MASTER_KEY: options.vaultMasterKeyHex,
     VEIL_OPS_ADMIN_KEY: options.opsAdminKey,
     WEBHOOK_HMAC_SECRET: options.webhookHmacSecret,
+    DEMO_MODE: options.demoMode,
     SERVE_CLIENT: options.serveClient,
     TELECOM_PROVIDER: options.telecomProvider,
     PAYMENT_PROVIDER: options.paymentProvider,
     KYC_PROVIDER: options.kycProvider,
   });
+
+  const demoAllowed =
+    options.demoMode === false
+      ? false
+      : env.demoMode || (!env.strictProduction && env.nodeEnv !== 'production');
 
   const dataDir = options.dataDir ?? (process.env.DATA_DIR?.trim() || DEFAULT_DATA_DIR);
   const coreDbPath = options.coreDbPath ?? path.join(dataDir, 'core_zero_pii.db');
@@ -176,8 +184,19 @@ export function createApp(options: CreateAppOptions = {}): VeilAppInstance {
 
   // Mount REST API routes
   app.use('/api', createPublicRoutes({ coreDb, vaultDb, adapters }));
+  app.use(
+    '/api',
+    createAuthRoutes({
+      coreDb,
+      vaultDb,
+      vaultCrypto,
+      env,
+      opsAdminKey: options.opsAdminKey,
+      demoAllowed,
+    })
+  );
   app.use('/api', createBuyerRoutes({ coreDb, vaultDb, vaultCrypto }));
-  app.use('/api', createBrokerRoutes({ coreDb }));
+  app.use('/api', createBrokerRoutes({ coreDb, vaultCrypto }));
   app.use(
     '/api',
     createSessionRoutes({
@@ -200,7 +219,7 @@ export function createApp(options: CreateAppOptions = {}): VeilAppInstance {
     createOpsRoutes({
       coreDb,
       vaultDb,
-      opsAdminKey: options.opsAdminKey,
+      opsAdminKey: env.opsAdminKey,
     })
   );
 

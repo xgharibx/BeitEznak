@@ -5,8 +5,14 @@ import { scanAndScrubLeakage } from '../agents/antiLeakageAgent.js';
 import { canBrokerAccessBrief, validateBrokerLicense } from '../agents/meritMatcherAgent.js';
 import { auditProposal } from '../agents/proposalAuditAgent.js';
 import type { CoreDb } from '../db/coreDb.js';
-import { parseWithSchema } from '../middleware/security.js';
+import {
+  parseWithSchema,
+  requireAuthenticated,
+  requireRole,
+  setRoleSessionCookie,
+} from '../middleware/security.js';
 import type { Market } from '../types.js';
+import type { VaultCrypto } from '../vault/crypto.js';
 
 const RegisterBrokerSchema = z.object({
   name: z.string().min(2).max(100),
@@ -33,7 +39,7 @@ const CreateProposalSchema = z.object({
   notes: z.string().max(1500).default(''),
 });
 
-export function createBrokerRoutes(deps: { coreDb: CoreDb }): Router {
+export function createBrokerRoutes(deps: { coreDb: CoreDb; vaultCrypto: VaultCrypto }): Router {
   const router = Router();
 
   // GET /api/brokers?market=cairo|dubai
@@ -87,12 +93,22 @@ export function createBrokerRoutes(deps: { coreDb: CoreDb }): Router {
       suspended: false,
     });
 
+    setRoleSessionCookie(res, deps.vaultCrypto, 'broker', broker.id);
     res.status(201).json({ broker, licenseVerification });
   });
 
   // GET /api/brokers/:brokerId/feed
-  router.get('/brokers/:brokerId/feed', (req, res) => {
-    const broker = deps.coreDb.getBroker(req.params.brokerId);
+  router.get('/brokers/:brokerId/feed', requireRole('broker'), (req, res) => {
+    const targetBrokerId = String(req.params.brokerId);
+    if (req.veilActor!.actorId !== targetBrokerId) {
+      res.status(403).json({
+        error: 'Forbidden. You can only access your own advisor demand feed.',
+        code: 'FORBIDDEN_RESOURCE',
+      });
+      return;
+    }
+
+    const broker = deps.coreDb.getBroker(targetBrokerId);
     if (!broker) {
       res.status(404).json({ error: 'Broker not found.', code: 'BROKER_NOT_FOUND' });
       return;
@@ -107,9 +123,17 @@ export function createBrokerRoutes(deps: { coreDb: CoreDb }): Router {
   });
 
   // POST /api/proposals
-  router.post('/proposals', (req, res) => {
+  router.post('/proposals', requireRole('broker'), (req, res) => {
     const body = parseWithSchema(CreateProposalSchema, req.body, res);
     if (!body) return;
+
+    if (req.veilActor!.actorId !== body.brokerId) {
+      res.status(403).json({
+        error: 'Forbidden. You can only submit proposals under your own licensed advisor account.',
+        code: 'FORBIDDEN_RESOURCE',
+      });
+      return;
+    }
 
     const brief = deps.coreDb.getBrief(body.briefId);
     if (!brief) {
@@ -227,15 +251,46 @@ export function createBrokerRoutes(deps: { coreDb: CoreDb }): Router {
   });
 
   // GET /api/briefs/:briefId/proposals
-  router.get('/briefs/:briefId/proposals', (req, res) => {
-    const brief = deps.coreDb.getBrief(req.params.briefId);
+  router.get('/briefs/:briefId/proposals', requireAuthenticated, (req, res) => {
+    const brief = deps.coreDb.getBrief(String(req.params.briefId));
     if (!brief) {
       res.status(404).json({ error: 'Demand brief not found.', code: 'BRIEF_NOT_FOUND' });
       return;
     }
 
-    const proposals = deps.coreDb.listProposalsByBrief(brief.id);
-    res.json({ brief, proposals });
+    const actor = req.veilActor!;
+    const allProposals = deps.coreDb.listProposalsByBrief(brief.id);
+
+    if (actor.role === 'ops') {
+      res.json({ brief, proposals: allProposals });
+      return;
+    }
+
+    if (actor.role === 'buyer') {
+      if (brief.blindBuyerId !== actor.actorId) {
+        res.status(403).json({
+          error: 'Forbidden. You can only view proposals for your own demand briefs.',
+          code: 'FORBIDDEN_RESOURCE',
+        });
+        return;
+      }
+      res.json({ brief, proposals: allProposals });
+      return;
+    }
+
+    // Broker: only allowed if eligible for the brief or already submitted a proposal;
+    // returns ONLY the broker's own proposals so competitors cannot spy on competing quotes.
+    const broker = deps.coreDb.getBroker(actor.actorId);
+    const ownProposals = allProposals.filter((p) => p.brokerId === actor.actorId);
+    if (!broker || (!canBrokerAccessBrief(broker, brief) && ownProposals.length === 0)) {
+      res.status(403).json({
+        error: 'Forbidden. You do not have access to proposals for this demand brief.',
+        code: 'FORBIDDEN_RESOURCE',
+      });
+      return;
+    }
+
+    res.json({ brief, proposals: ownProposals });
   });
 
   return router;

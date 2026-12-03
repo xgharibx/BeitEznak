@@ -24,7 +24,6 @@ import {
   ShieldCheck,
   Sparkles,
   Star,
-  UserPlus,
   X,
 } from 'lucide-react';
 import { api, ApiError } from '../api';
@@ -60,16 +59,12 @@ import { BurnBridgeSlider } from './ios/BurnBridgeSlider';
 import { MaskedCallSheet, type CallSheetState } from './ios/MaskedCallSheet';
 
 interface BuyerWorkspaceProps {
+  authenticatedBuyerId: string;
   market: Market;
   onDataMutated?: () => void;
 }
 
 type BuyerStage = 'concierge' | 'offers' | 'private-line' | 'viewing-deed';
-
-const SEEDED_BUYERS: Record<Market, { id: string; city: string }> = {
-  cairo: { id: 'BUY-4821', city: 'Cairo' },
-  dubai: { id: 'BUY-7104', city: 'Dubai' },
-};
 
 const CONCIERGE_PRESETS: Record<
   Market,
@@ -216,11 +211,12 @@ function QrVisualMatrix({ token }: { token: string }) {
   );
 }
 
-export function BuyerWorkspace({ market, onDataMutated }: BuyerWorkspaceProps) {
-  const [customBuyerIds, setCustomBuyerIds] = useState<string[]>([]);
-  const [activeBuyerId, setActiveBuyerId] = useState<string>(
-    SEEDED_BUYERS[market].id,
-  );
+export function BuyerWorkspace({
+  authenticatedBuyerId,
+  market,
+  onDataMutated,
+}: BuyerWorkspaceProps) {
+  const activeBuyerId = authenticatedBuyerId;
 
   // Core loaded state
   const [buyer, setBuyer] = useState<BuyerProfile | null>(null);
@@ -232,16 +228,6 @@ export function BuyerWorkspace({ market, onDataMutated }: BuyerWorkspaceProps) {
 
   // Focused 4-stage navigation
   const [stage, setStage] = useState<BuyerStage>('concierge');
-
-  // Collapsible "+ New Private Pass" iOS sheet
-  const [showOnboardSheet, setShowOnboardSheet] = useState(false);
-  const [onboardPhone, setOnboardPhone] = useState(
-    market === 'cairo' ? '+20 100 555 0199' : '+971 50 555 0199',
-  );
-  const [onboardQuietStart, setOnboardQuietStart] = useState('22:00');
-  const [onboardQuietEnd, setOnboardQuietEnd] = useState('09:00');
-  const [onboarding, setOnboarding] = useState(false);
-  const [onboardNotice, setOnboardNotice] = useState<string | null>(null);
 
   // Blind Proof-of-Intent (BPI) controls
   const [bpiBusy, setBpiBusy] = useState<'silver' | 'gold' | null>(null);
@@ -358,21 +344,8 @@ export function BuyerWorkspace({ market, onDataMutated }: BuyerWorkspaceProps) {
   const activeMarket: Market = buyer?.market ?? market;
   const currency = getCurrencyForMarket(activeMarket);
 
-  const switcherBuyerIds = useMemo(() => {
-    const base =
-      market === 'cairo'
-        ? [SEEDED_BUYERS.cairo.id, SEEDED_BUYERS.dubai.id]
-        : [SEEDED_BUYERS.dubai.id, SEEDED_BUYERS.cairo.id];
-    const extras = customBuyerIds.filter((id) => !base.includes(id));
-    return [...extras, ...base];
-  }, [market, customBuyerIds]);
-
-  // Sync defaults when market changes
+  // Sync defaults when authenticated buyer or market changes
   useEffect(() => {
-    setActiveBuyerId(SEEDED_BUYERS[market].id);
-    setOnboardPhone(
-      market === 'cairo' ? '+20 100 555 0199' : '+971 50 555 0199',
-    );
     setGoldBandMin(market === 'cairo' ? 12000000 : 2500000);
     setGoldBandMax(market === 'cairo' ? 16000000 : 3500000);
     setBpiMessage(null);
@@ -402,7 +375,7 @@ export function BuyerWorkspace({ market, onDataMutated }: BuyerWorkspaceProps) {
       market === 'cairo' ? 'MV-ICITY-B4-302' : 'DHE-PARK-1104',
     );
     setRevealAgreedPrice(market === 'cairo' ? 13200000 : 2950000);
-  }, [market]);
+  }, [market, authenticatedBuyerId]);
 
   const loadBuyerWorkspace = useCallback(async (id: string) => {
     setLoadingWorkspace(true);
@@ -540,45 +513,6 @@ export function BuyerWorkspace({ market, onDataMutated }: BuyerWorkspaceProps) {
       }
     }
   }, [activeSession, proposals, briefs, viewingProject]);
-
-  const handleOnboardBuyer = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!onboardPhone.trim()) return;
-    setOnboarding(true);
-    setOnboardNotice(null);
-    try {
-      const trimmedStart = onboardQuietStart.trim();
-      const trimmedEnd = onboardQuietEnd.trim();
-      const hasQuietHours =
-        trimmedStart.length > 0 &&
-        trimmedEnd.length > 0 &&
-        /^([01]\d|2[0-3]):[0-5]\d$/.test(trimmedStart) &&
-        /^([01]\d|2[0-3]):[0-5]\d$/.test(trimmedEnd);
-
-      const res = await api.onboardBuyer({
-        phone: onboardPhone.trim(),
-        market,
-        ...(hasQuietHours
-          ? { quietHours: { start: trimmedStart, end: trimmedEnd } }
-          : {}),
-      });
-      const newId = res.buyer.blindBuyerId;
-      setCustomBuyerIds((prev) => [newId, ...prev.filter((id) => id !== newId)]);
-      setActiveBuyerId(newId);
-      setShowOnboardSheet(false);
-      setOnboardNotice(
-        `Private Pass ${newId} minted. Your phone number is encrypted inside the isolated Vault.`,
-      );
-      onDataMutated?.();
-    } catch (err) {
-      setActionBanner({
-        tone: 'err',
-        text: err instanceof Error ? err.message : 'Onboarding failed',
-      });
-    } finally {
-      setOnboarding(false);
-    }
-  };
 
   const handleVerifyBpi = async (targetTier: 'silver' | 'gold') => {
     if (!buyer) return;
@@ -1063,60 +997,25 @@ export function BuyerWorkspace({ market, onDataMutated }: BuyerWorkspaceProps) {
             </p>
           </div>
 
-          {/* Subtle Buyer Switcher Pill + New Private Pass Trigger */}
-          <div className="flex flex-wrap items-center gap-2">
-            <div
-              role="group"
-              aria-label="Switch private buyer pass"
-              className="ios-glass inline-flex flex-wrap items-center gap-1 rounded-full p-1"
-            >
-              {switcherBuyerIds.map((id) => {
-                const selected = id === activeBuyerId;
-                const cityHint =
-                  id === SEEDED_BUYERS.cairo.id
-                    ? 'Cairo'
-                    : id === SEEDED_BUYERS.dubai.id
-                      ? 'Dubai'
-                      : 'New';
-                return (
-                  <button
-                    key={id}
-                    type="button"
-                    onClick={() => setActiveBuyerId(id)}
-                    className={`relative inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors ${
-                      selected
-                        ? 'text-[#141517]'
-                        : 'text-[#686C74] hover:text-[#141517]'
-                    }`}
-                  >
-                    {selected && (
-                      <motion.span
-                        layoutId="buyerIdentityPill"
-                        transition={{
-                          type: 'spring',
-                          stiffness: 430,
-                          damping: 34,
-                        }}
-                        className="absolute inset-0 rounded-full bg-white shadow-ios-sm"
-                      />
-                    )}
-                    <span className="relative z-10 tabular-nums">{id}</span>
-                    <span className="relative z-10 text-[11px] font-normal text-[#686C74]">
-                      {cityHint}
-                    </span>
-                  </button>
-                );
-              })}
+          {/* Authenticated Private Pass Status Strip (Strictly Single-User Isolated) */}
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="ios-glass inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-xs font-semibold text-[#141517]">
+              <Lock className="h-3.5 w-3.5 text-[#0E8A5F]" />
+              <span className="tabular-nums">{activeBuyerId}</span>
+              <span className="text-[#686C74]">•</span>
+              <span className="text-[#0B6E4B]">
+                {activeMarket === 'cairo' ? 'Cairo Sanctuary' : 'Dubai Sanctuary'}
+              </span>
             </div>
 
-            <button
-              type="button"
-              onClick={() => setShowOnboardSheet((v) => !v)}
-              className="inline-flex items-center gap-1.5 rounded-full bg-white/90 px-3.5 py-2 text-xs font-semibold text-[#141517] shadow-ios-sm ring-1 ring-black/[0.06] transition-all hover:bg-white active:scale-[0.98]"
-            >
-              <UserPlus className="h-3.5 w-3.5 text-[#0E8A5F]" />
-              <span>{showOnboardSheet ? 'Close' : '+ New Private Pass'}</span>
-            </button>
+            {buyer && (
+              <div className="inline-flex items-center gap-1.5 rounded-full bg-white/85 px-3 py-1.5 text-xs font-medium text-[#575B63] ring-1 ring-inset ring-black/[0.06]">
+                <Clock className="h-3.5 w-3.5 text-[#686C74]" />
+                <span className="tabular-nums">
+                  Quiet Hours {buyer.quietHours.start}–{buyer.quietHours.end}
+                </span>
+              </div>
+            )}
 
             <button
               type="button"
@@ -1130,126 +1029,6 @@ export function BuyerWorkspace({ market, onDataMutated }: BuyerWorkspaceProps) {
               />
             </button>
           </div>
-
-          {/* Collapsible "+ New Private Pass" iOS Sheet */}
-          <AnimatePresence>
-            {showOnboardSheet && (
-              <motion.form
-                initial={{ opacity: 0, height: 0, y: -8 }}
-                animate={{ opacity: 1, height: 'auto', y: 0 }}
-                exit={{ opacity: 0, height: 0, y: -8 }}
-                transition={{ duration: 0.3, ease: EASE_IOS }}
-                onSubmit={handleOnboardBuyer}
-                className="overflow-hidden"
-              >
-                <div className="ios-card space-y-4 rounded-[24px] p-5">
-                  <div className="flex items-start gap-3">
-                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#0E8A5F]/10 text-[#0E8A5F]">
-                      <Lock className="h-4 w-4" />
-                    </div>
-                    <div>
-                      <h2 className="text-sm font-semibold text-[#141517]">
-                        Mint a New Private Pass ({market === 'cairo' ? 'Cairo' : 'Dubai'})
-                      </h2>
-                      <p className="mt-0.5 text-xs leading-relaxed text-[#686C74]">
-                        Your mobile number is encrypted inside our AES-256-GCM
-                        Privacy Vault and never stored in the brokerage database.
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
-                    <div className="sm:col-span-6">
-                      <label
-                        htmlFor="onboard-phone"
-                        className="block text-xs font-medium text-[#575B63]"
-                      >
-                        Mobile Number ({market === 'cairo' ? 'Egypt' : 'UAE'})
-                      </label>
-                      <input
-                        id="onboard-phone"
-                        type="tel"
-                        required
-                        value={onboardPhone}
-                        onChange={(e) => setOnboardPhone(e.target.value)}
-                        placeholder={
-                          market === 'cairo'
-                            ? '+20 100 555 0199'
-                            : '+971 50 555 0199'
-                        }
-                        className="ios-inset mt-1.5 w-full rounded-xl px-3.5 py-2.5 text-sm tabular-nums text-[#141517] transition-all focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0E8A5F]/30"
-                      />
-                    </div>
-                    <div className="sm:col-span-3">
-                      <label
-                        htmlFor="quiet-start"
-                        className="block text-xs font-medium text-[#575B63]"
-                      >
-                        Quiet Start
-                      </label>
-                      <input
-                        id="quiet-start"
-                        type="time"
-                        value={onboardQuietStart}
-                        onChange={(e) => setOnboardQuietStart(e.target.value)}
-                        className="ios-inset mt-1.5 w-full rounded-xl px-3 py-2.5 text-sm tabular-nums text-[#141517] transition-all focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0E8A5F]/30"
-                      />
-                    </div>
-                    <div className="sm:col-span-3">
-                      <label
-                        htmlFor="quiet-end"
-                        className="block text-xs font-medium text-[#575B63]"
-                      >
-                        Quiet End
-                      </label>
-                      <input
-                        id="quiet-end"
-                        type="time"
-                        value={onboardQuietEnd}
-                        onChange={(e) => setOnboardQuietEnd(e.target.value)}
-                        className="ios-inset mt-1.5 w-full rounded-xl px-3 py-2.5 text-sm tabular-nums text-[#141517] transition-all focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0E8A5F]/30"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="flex items-center justify-end gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setShowOnboardSheet(false)}
-                      className="rounded-full px-4 py-2 text-xs font-semibold text-[#686C74] transition-colors hover:bg-black/[0.04] hover:text-[#141517]"
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="submit"
-                      disabled={onboarding}
-                      className="inline-flex items-center gap-2 rounded-full bg-[#141517] px-5 py-2.5 text-xs font-semibold text-white shadow-ios-sm transition-all hover:bg-[#24262B] active:scale-[0.98] disabled:opacity-50"
-                    >
-                      <ShieldCheck className="h-3.5 w-3.5 text-[#34D399]" />
-                      {onboarding ? 'Sealing in Vault...' : 'Mint Private Pass'}
-                    </button>
-                  </div>
-                </div>
-              </motion.form>
-            )}
-          </AnimatePresence>
-
-          {onboardNotice && (
-            <div className="flex items-center justify-between gap-3 rounded-2xl bg-[#0E8A5F]/[0.08] px-4 py-2.5 text-xs font-medium text-[#0B6E4B] ring-1 ring-[#0E8A5F]/15">
-              <span className="flex items-center gap-2">
-                <CheckCircle2 className="h-4 w-4 shrink-0 text-[#0E8A5F]" />
-                {onboardNotice}
-              </span>
-              <button
-                type="button"
-                onClick={() => setOnboardNotice(null)}
-                aria-label="Dismiss pass confirmation"
-                className="text-[#0B6E4B]/70 hover:text-[#0B6E4B]"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          )}
 
           {/* Clean 1-Tap Blind Proof-of-Intent Upgrade Strip */}
           {buyer && (

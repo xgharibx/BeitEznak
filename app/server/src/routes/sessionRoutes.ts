@@ -4,7 +4,11 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { scanAndScrubLeakage } from '../agents/antiLeakageAgent.js';
 import type { CoreDb } from '../db/coreDb.js';
-import { parseWithSchema } from '../middleware/security.js';
+import {
+  parseWithSchema,
+  requireAuthenticated,
+  requireRole,
+} from '../middleware/security.js';
 import type { ClientProtectionCertificate, Currency, Market } from '../types.js';
 import { safeEqualStrings, sha256Hex } from '../vault/crypto.js';
 import type { VaultDb } from '../vault/vaultDb.js';
@@ -104,13 +108,21 @@ export function createSessionRoutes(deps: {
   const resolveHour = deps.currentHourProvider ?? getMarketLocalHour;
 
   // POST /api/sessions
-  router.post('/sessions', (req, res) => {
+  router.post('/sessions', requireRole('buyer'), (req, res) => {
     const body = parseWithSchema(CreateSessionSchema, req.body, res);
     if (!body) return;
 
     const brief = deps.coreDb.getBrief(body.briefId);
     if (!brief) {
       res.status(404).json({ error: 'Demand brief not found.', code: 'BRIEF_NOT_FOUND' });
+      return;
+    }
+
+    if (brief.blindBuyerId !== req.veilActor!.actorId) {
+      res.status(403).json({
+        error: 'Forbidden. Only the brief owner can open a masked session.',
+        code: 'FORBIDDEN_RESOURCE',
+      });
       return;
     }
 
@@ -179,10 +191,24 @@ export function createSessionRoutes(deps: {
   });
 
   // GET /api/sessions/:sessionId
-  router.get('/sessions/:sessionId', (req, res) => {
-    const session = deps.coreDb.getSession(req.params.sessionId);
+  router.get('/sessions/:sessionId', requireAuthenticated, (req, res) => {
+    const session = deps.coreDb.getSession(String(req.params.sessionId));
     if (!session) {
       res.status(404).json({ error: 'Session not found.', code: 'SESSION_NOT_FOUND' });
+      return;
+    }
+
+    const actor = req.veilActor!;
+    const allowed =
+      actor.role === 'ops' ||
+      (actor.role === 'buyer' && session.blindBuyerId === actor.actorId) ||
+      (actor.role === 'broker' && session.brokerId === actor.actorId);
+
+    if (!allowed) {
+      res.status(403).json({
+        error: 'Forbidden. You are not a participant in this masked session.',
+        code: 'FORBIDDEN_RESOURCE',
+      });
       return;
     }
 
@@ -193,13 +219,32 @@ export function createSessionRoutes(deps: {
   });
 
   // POST /api/sessions/:sessionId/messages
-  router.post('/sessions/:sessionId/messages', (req, res) => {
+  router.post('/sessions/:sessionId/messages', requireRole('buyer', 'broker'), (req, res) => {
     const body = parseWithSchema(SendMessageSchema, req.body, res);
     if (!body) return;
 
-    const session = deps.coreDb.getSession(req.params.sessionId);
+    const session = deps.coreDb.getSession(String(req.params.sessionId));
     if (!session) {
       res.status(404).json({ error: 'Session not found.', code: 'SESSION_NOT_FOUND' });
+      return;
+    }
+
+    const actor = req.veilActor!;
+    const isParticipant =
+      (actor.role === 'buyer' && session.blindBuyerId === actor.actorId) ||
+      (actor.role === 'broker' && session.brokerId === actor.actorId);
+    if (!isParticipant) {
+      res.status(403).json({
+        error: 'Forbidden. You are not a participant in this masked session.',
+        code: 'FORBIDDEN_RESOURCE',
+      });
+      return;
+    }
+    if (body.senderRole !== actor.role) {
+      res.status(403).json({
+        error: 'Forbidden. Sender role must match your authenticated account role.',
+        code: 'ROLE_SPOOF_FORBIDDEN',
+      });
       return;
     }
 
@@ -287,14 +332,33 @@ export function createSessionRoutes(deps: {
   });
 
   // POST /api/sessions/:sessionId/call
-  router.post('/sessions/:sessionId/call', (req, res) => {
+  router.post('/sessions/:sessionId/call', requireRole('buyer', 'broker'), (req, res) => {
     const body = parseWithSchema(CallSessionSchema, req.body, res);
     if (!body) return;
 
     const t0 = performance.now();
-    const session = deps.coreDb.getSession(req.params.sessionId);
+    const session = deps.coreDb.getSession(String(req.params.sessionId));
     if (!session) {
       res.status(404).json({ error: 'Session not found.', code: 'SESSION_NOT_FOUND' });
+      return;
+    }
+
+    const actor = req.veilActor!;
+    const isParticipant =
+      (actor.role === 'buyer' && session.blindBuyerId === actor.actorId) ||
+      (actor.role === 'broker' && session.brokerId === actor.actorId);
+    if (!isParticipant) {
+      res.status(403).json({
+        error: 'Forbidden. You are not a participant in this masked session.',
+        code: 'FORBIDDEN_RESOURCE',
+      });
+      return;
+    }
+    if (body.callerRole !== actor.role) {
+      res.status(403).json({
+        error: 'Forbidden. Caller role must match your authenticated account role.',
+        code: 'ROLE_SPOOF_FORBIDDEN',
+      });
       return;
     }
 
@@ -364,13 +428,21 @@ export function createSessionRoutes(deps: {
   });
 
   // POST /api/sessions/:sessionId/burn — BURN THE BRIDGE (<200ms Vault Route Destruction)
-  router.post('/sessions/:sessionId/burn', (req, res) => {
+  router.post('/sessions/:sessionId/burn', requireRole('buyer'), (req, res) => {
     const body = parseWithSchema(BurnSessionSchema, req.body ?? {}, res);
     if (!body) return;
 
-    const existing = deps.coreDb.getSession(req.params.sessionId);
+    const existing = deps.coreDb.getSession(String(req.params.sessionId));
     if (!existing) {
       res.status(404).json({ error: 'Session not found.', code: 'SESSION_NOT_FOUND' });
+      return;
+    }
+
+    if (existing.blindBuyerId !== req.veilActor!.actorId) {
+      res.status(403).json({
+        error: 'Forbidden. Only the buyer who owns this private line can burn the bridge.',
+        code: 'FORBIDDEN_RESOURCE',
+      });
       return;
     }
 
@@ -439,13 +511,25 @@ export function createSessionRoutes(deps: {
   });
 
   // POST /api/sessions/:sessionId/viewings
-  router.post('/sessions/:sessionId/viewings', (req, res) => {
+  router.post('/sessions/:sessionId/viewings', requireRole('buyer', 'broker'), (req, res) => {
     const body = parseWithSchema(CreateViewingSchema, req.body, res);
     if (!body) return;
 
-    const session = deps.coreDb.getSession(req.params.sessionId);
+    const session = deps.coreDb.getSession(String(req.params.sessionId));
     if (!session) {
       res.status(404).json({ error: 'Session not found.', code: 'SESSION_NOT_FOUND' });
+      return;
+    }
+
+    const actor = req.veilActor!;
+    const isParticipant =
+      (actor.role === 'buyer' && session.blindBuyerId === actor.actorId) ||
+      (actor.role === 'broker' && session.brokerId === actor.actorId);
+    if (!isParticipant) {
+      res.status(403).json({
+        error: 'Forbidden. Only session participants can schedule a viewing pass.',
+        code: 'FORBIDDEN_RESOURCE',
+      });
       return;
     }
 
@@ -489,13 +573,32 @@ export function createSessionRoutes(deps: {
   });
 
   // POST /api/viewings/:viewingId/checkin
-  router.post('/viewings/:viewingId/checkin', (req, res) => {
+  router.post('/viewings/:viewingId/checkin', requireRole('buyer', 'broker'), (req, res) => {
     const body = parseWithSchema(CheckinViewingSchema, req.body, res);
     if (!body) return;
 
-    const viewing = deps.coreDb.getViewing(req.params.viewingId);
+    const viewing = deps.coreDb.getViewing(String(req.params.viewingId));
     if (!viewing) {
       res.status(404).json({ error: 'Viewing pass not found.', code: 'VIEWING_NOT_FOUND' });
+      return;
+    }
+
+    const actor = req.veilActor!;
+    const isParticipant =
+      (actor.role === 'buyer' && viewing.blindBuyerId === actor.actorId) ||
+      (actor.role === 'broker' && viewing.brokerId === actor.actorId);
+    if (!isParticipant) {
+      res.status(403).json({
+        error: 'Forbidden. You are not authorized to check in on this viewing pass.',
+        code: 'FORBIDDEN_RESOURCE',
+      });
+      return;
+    }
+    if (body.role !== actor.role) {
+      res.status(403).json({
+        error: 'Forbidden. Check-in role must match your authenticated account role.',
+        code: 'ROLE_SPOOF_FORBIDDEN',
+      });
       return;
     }
 
@@ -599,13 +702,21 @@ export function createSessionRoutes(deps: {
   });
 
   // POST /api/sessions/:sessionId/smart-reveal — Deal Lock + Encrypted Vault KYC + Certificate
-  router.post('/sessions/:sessionId/smart-reveal', (req, res) => {
+  router.post('/sessions/:sessionId/smart-reveal', requireRole('buyer'), (req, res) => {
     const body = parseWithSchema(SmartRevealSchema, req.body, res);
     if (!body) return;
 
-    const session = deps.coreDb.getSession(req.params.sessionId);
+    const session = deps.coreDb.getSession(String(req.params.sessionId));
     if (!session) {
       res.status(404).json({ error: 'Session not found.', code: 'SESSION_NOT_FOUND' });
+      return;
+    }
+
+    if (session.blindBuyerId !== req.veilActor!.actorId) {
+      res.status(403).json({
+        error: 'Forbidden. Only the owning buyer can authorize Smart Reveal & legal KYC.',
+        code: 'FORBIDDEN_RESOURCE',
+      });
       return;
     }
 
@@ -714,13 +825,32 @@ export function createSessionRoutes(deps: {
   });
 
   // POST /api/sessions/:sessionId/reviews — Double-Blind Simultaneous Review Reveal
-  router.post('/sessions/:sessionId/reviews', (req, res) => {
+  router.post('/sessions/:sessionId/reviews', requireRole('buyer', 'broker'), (req, res) => {
     const body = parseWithSchema(SubmitReviewSchema, req.body, res);
     if (!body) return;
 
-    const session = deps.coreDb.getSession(req.params.sessionId);
+    const session = deps.coreDb.getSession(String(req.params.sessionId));
     if (!session) {
       res.status(404).json({ error: 'Session not found.', code: 'SESSION_NOT_FOUND' });
+      return;
+    }
+
+    const actor = req.veilActor!;
+    const isParticipant =
+      (actor.role === 'buyer' && session.blindBuyerId === actor.actorId) ||
+      (actor.role === 'broker' && session.brokerId === actor.actorId);
+    if (!isParticipant) {
+      res.status(403).json({
+        error: 'Forbidden. Only session participants can submit a review.',
+        code: 'FORBIDDEN_RESOURCE',
+      });
+      return;
+    }
+    if (body.role !== actor.role) {
+      res.status(403).json({
+        error: 'Forbidden. Review role must match your authenticated account role.',
+        code: 'ROLE_SPOOF_FORBIDDEN',
+      });
       return;
     }
 

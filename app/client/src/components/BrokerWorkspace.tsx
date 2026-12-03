@@ -5,12 +5,10 @@ import {
   BadgeCheck,
   Briefcase,
   CheckCircle2,
-  ChevronDown,
   FilePlus2,
   MessageSquare,
   PhoneCall,
   PhoneOff,
-  Plus,
   QrCode,
   RefreshCw,
   Send,
@@ -48,6 +46,7 @@ import {
 import { MaskedCallSheet, type CallSheetState } from './ios/MaskedCallSheet';
 
 interface BrokerWorkspaceProps {
+  authenticatedBrokerId: string;
   market: Market;
   onDataMutated?: () => void;
 }
@@ -119,10 +118,12 @@ function MeritScoreRing({ score, tier }: { score: number; tier: Broker['tier'] }
 const INPUT_CLASS =
   'mt-1.5 w-full rounded-2xl bg-[#F4F2ED] px-3.5 py-2.5 text-sm text-[#141517] ring-1 ring-inset ring-black/[0.06] placeholder:text-[#8B8F97] transition-all focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#141517]/20';
 
-export function BrokerWorkspace({ market, onDataMutated }: BrokerWorkspaceProps) {
-  const [brokers, setBrokers] = useState<Broker[]>([]);
-  const [selectedBrokerId, setSelectedBrokerId] = useState<string>('');
-  const [loadingBrokers, setLoadingBrokers] = useState(false);
+export function BrokerWorkspace({
+  authenticatedBrokerId,
+  market,
+  onDataMutated,
+}: BrokerWorkspaceProps) {
+  const selectedBrokerId = authenticatedBrokerId;
 
   // Feed data
   const [activeBroker, setActiveBroker] = useState<Broker | null>(null);
@@ -132,21 +133,6 @@ export function BrokerWorkspace({ market, onDataMutated }: BrokerWorkspaceProps)
   const [loadingFeed, setLoadingFeed] = useState(false);
 
   const [tab, setTab] = useState<BrokerTab>('feed');
-
-  // Collapsible Advisor Registration Sheet
-  const [showRegisterSheet, setShowRegisterSheet] = useState(false);
-  const [regName, setRegName] = useState('');
-  const [regAgency, setRegAgency] = useState('');
-  const [regAuthority, setRegAuthority] = useState<LicenseAuthority>(
-    market === 'cairo' ? 'GOEIC' : 'DLD_RERA',
-  );
-  const [regLicenseNumber, setRegLicenseNumber] = useState(
-    market === 'cairo' ? 'GOEIC-2026-8841' : 'RERA-61924',
-  );
-  const [regDistricts, setRegDistricts] = useState(
-    market === 'cairo' ? 'New Cairo, Sheikh Zayed' : 'Dubai Hills, Dubai Marina',
-  );
-  const [registering, setRegistering] = useState(false);
 
   // Submit Blind Proposal form
   const offerPanelRef = useRef<HTMLElement | null>(null);
@@ -199,88 +185,55 @@ export function BrokerWorkspace({ market, onDataMutated }: BrokerWorkspaceProps)
 
   const [banner, setBanner] = useState<{ tone: 'ok' | 'warn' | 'err'; text: string } | null>(null);
 
-  const currency = getCurrencyForMarket(market);
+  const activeMarket: Market = activeBroker?.market ?? market;
+  const currency = getCurrencyForMarket(activeMarket);
 
   useEffect(() => {
-    setRegAuthority(market === 'cairo' ? 'GOEIC' : 'DLD_RERA');
-    setRegLicenseNumber(market === 'cairo' ? 'GOEIC-2026-8841' : 'RERA-61924');
-    setRegDistricts(
-      market === 'cairo' ? 'New Cairo, Sheikh Zayed' : 'Dubai Hills, Dubai Marina',
-    );
-    setPropProject(market === 'cairo' ? 'Mountain View iCity' : 'Park Heights — Dubai Hills');
-    setPropDistrict(market === 'cairo' ? 'New Cairo' : 'Dubai Hills');
-    setPropTotalPrice(market === 'cairo' ? 13200000 : 2950000);
-    setPropDownPayment(market === 'cairo' ? 2000000 : 600000);
+    setPropProject(activeMarket === 'cairo' ? 'Mountain View iCity' : 'Park Heights — Dubai Hills');
+    setPropDistrict(activeMarket === 'cairo' ? 'New Cairo' : 'Dubai Hills');
+    setPropTotalPrice(activeMarket === 'cairo' ? 13200000 : 2950000);
+    setPropDownPayment(activeMarket === 'cairo' ? 2000000 : 600000);
     setLastSubmittedProposal(null);
     setLastSubmissionRedacted(false);
     setSelectedSessionId(null);
     setActiveSession(null);
     setCallSheet(null);
     setCallReceipt(null);
-  }, [market]);
+  }, [activeMarket, authenticatedBrokerId]);
 
-  const loadBrokers = useCallback(async () => {
-    setLoadingBrokers(true);
+  const loadBrokerFeed = useCallback(async (brokerId: string) => {
+    if (!brokerId) return;
+    setLoadingFeed(true);
     try {
-      const res = await api.getBrokers(market);
-      setBrokers(res.brokers ?? []);
-      setSelectedBrokerId((prev) => {
-        if (prev && res.brokers.some((b) => b.id === prev)) return prev;
-        return res.brokers[0]?.id ?? '';
+      const res = await api.getBrokerFeed(brokerId);
+      setBriefs(res.briefs ?? []);
+      setSessions(res.sessions ?? []);
+      setProposals(res.proposals ?? []);
+      if (res.broker) setActiveBroker(res.broker);
+
+      setTargetBriefId((prev) => {
+        if (prev && res.briefs.some((b) => b.id === prev)) return prev;
+        return res.briefs[0]?.id ?? '';
+      });
+      setSelectedSessionId((prev) => {
+        if (prev && res.sessions.some((s) => s.id === prev)) return prev;
+        return res.sessions[0]?.id ?? null;
       });
     } catch (err) {
       setBanner({
         tone: 'err',
-        text: err instanceof Error ? err.message : 'Failed to load advisors.',
+        text: err instanceof Error ? err.message : 'Failed to load advisor demand feed.',
       });
     } finally {
-      setLoadingBrokers(false);
+      setLoadingFeed(false);
     }
-  }, [market]);
-
-  useEffect(() => {
-    void loadBrokers();
-  }, [loadBrokers]);
-
-  const loadBrokerFeed = useCallback(
-    async (brokerId: string) => {
-      if (!brokerId) return;
-      setLoadingFeed(true);
-      try {
-        const res = await api.getBrokerFeed(brokerId);
-        setBriefs(res.briefs ?? []);
-        setSessions(res.sessions ?? []);
-        setProposals(res.proposals ?? []);
-        const matched = res.broker ?? brokers.find((b) => b.id === brokerId) ?? null;
-        if (matched) setActiveBroker(matched);
-
-        setTargetBriefId((prev) => {
-          if (prev && res.briefs.some((b) => b.id === prev)) return prev;
-          return res.briefs[0]?.id ?? '';
-        });
-        setSelectedSessionId((prev) => {
-          if (prev && res.sessions.some((s) => s.id === prev)) return prev;
-          return res.sessions[0]?.id ?? null;
-        });
-      } catch (err) {
-        setBanner({
-          tone: 'err',
-          text: err instanceof Error ? err.message : 'Failed to load advisor demand feed.',
-        });
-      } finally {
-        setLoadingFeed(false);
-      }
-    },
-    [brokers],
-  );
+  }, []);
 
   useEffect(() => {
     if (selectedBrokerId) {
-      const b = brokers.find((item) => item.id === selectedBrokerId) ?? null;
-      if (b) setActiveBroker(b);
       void loadBrokerFeed(selectedBrokerId);
     }
-  }, [selectedBrokerId, brokers, loadBrokerFeed]);
+  }, [selectedBrokerId, loadBrokerFeed]);
 
   const loadSessionDetail = useCallback(async (sessionId: string) => {
     setLoadingSession(true);
@@ -321,48 +274,8 @@ export function BrokerWorkspace({ market, onDataMutated }: BrokerWorkspaceProps)
     setPropUnitType(selectedBrief.unitType);
   }, [selectedBrief]);
 
-  const handleRegisterBroker = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!regName.trim() || !regAgency.trim() || !regLicenseNumber.trim()) return;
-    setRegistering(true);
-    try {
-      const districtArr = regDistricts
-        .split(',')
-        .map((d) => d.trim())
-        .filter(Boolean);
-      const res = await api.registerBroker({
-        name: regName.trim(),
-        agencyName: regAgency.trim(),
-        market,
-        districts:
-          districtArr.length > 0
-            ? districtArr
-            : [market === 'cairo' ? 'New Cairo' : 'Dubai Hills Estate'],
-        licenseAuthority: regAuthority,
-        licenseNumber: regLicenseNumber.trim(),
-      });
-      await loadBrokers();
-      setSelectedBrokerId(res.broker.id);
-      setShowRegisterSheet(false);
-      setRegName('');
-      setRegAgency('');
-      setBanner({
-        tone: 'ok',
-        text: `Advisor ${res.broker.name} verified (${formatAuthorityLabel(res.broker.licenseAuthority)} ${res.broker.licenseNumber}) and admitted to the merit pool.`,
-      });
-      onDataMutated?.();
-    } catch (err) {
-      setBanner({
-        tone: 'err',
-        text: err instanceof Error ? err.message : 'Advisor registration failed.',
-      });
-    } finally {
-      setRegistering(false);
-    }
-  };
-
   const applyRealisticPreset = () => {
-    if (market === 'cairo') {
+    if (activeMarket === 'cairo') {
       setPropProject('Mountain View iCity');
       setPropDistrict(selectedBrief?.district ?? 'New Cairo');
       setPropUnitType(selectedBrief?.unitType ?? '3BR Apartment');
@@ -447,9 +360,6 @@ export function BrokerWorkspace({ market, onDataMutated }: BrokerWorkspaceProps)
       });
       setLastSubmittedProposal(res.proposal);
       setLastSubmissionRedacted(Boolean(res.notesRedacted));
-      if (res.complianceStrike || res.proposal.aiAudit.baitPriceFlag) {
-        await loadBrokers();
-      }
       await loadBrokerFeed(selectedBrokerId);
       const strikeSuffix = res.notesRedacted
         ? ' Anti-Leakage Guard also redacted off-platform contact details in notes (-8 Merit strike).'
@@ -485,7 +395,6 @@ export function BrokerWorkspace({ market, onDataMutated }: BrokerWorkspaceProps)
       setActiveSession(res.session);
       if (!overrideBody) setChatText('');
       if (res.complianceStrike || res.message.redacted) {
-        await loadBrokers();
         await loadBrokerFeed(selectedBrokerId);
         setBanner({
           tone: 'warn',
@@ -566,7 +475,7 @@ export function BrokerWorkspace({ market, onDataMutated }: BrokerWorkspaceProps)
       });
       setSessionViewing(res.viewing);
       if (res.broker) setActiveBroker(res.broker);
-      await loadBrokers();
+      await loadBrokerFeed(selectedBrokerId);
       setBanner({
         tone: 'ok',
         text: res.holdReleased
@@ -651,11 +560,11 @@ export function BrokerWorkspace({ market, onDataMutated }: BrokerWorkspaceProps)
         )}
       </AnimatePresence>
 
-      {/* Top Advisor Switcher Bar */}
+      {/* Top Authenticated Advisor Identity Card (Strictly Single-Advisor Isolated) */}
       <section className="ios-card overflow-hidden rounded-[26px]">
         <div className="p-5 sm:p-6">
           <div className="flex flex-col gap-5 xl:flex-row xl:items-center xl:justify-between">
-            {/* Left: Avatar Initials Pill + Selector + License */}
+            {/* Left: Authenticated Advisor Avatar + Verified License */}
             <div className="flex flex-wrap items-center gap-3.5">
               <div
                 aria-hidden="true"
@@ -670,27 +579,9 @@ export function BrokerWorkspace({ market, onDataMutated }: BrokerWorkspaceProps)
 
               <div className="min-w-0 flex-1 sm:flex-none">
                 <div className="flex flex-wrap items-center gap-2">
-                  <div className="relative">
-                    <label htmlFor="broker-selector" className="sr-only">
-                      Switch active licensed advisor
-                    </label>
-                    <select
-                      id="broker-selector"
-                      value={selectedBrokerId}
-                      onChange={(e) => setSelectedBrokerId(e.target.value)}
-                      className="appearance-none rounded-full bg-[#F4F2ED] py-1.5 pl-3.5 pr-9 text-sm font-semibold text-[#141517] ring-1 ring-inset ring-black/[0.06] transition-colors hover:bg-[#ECEAE3] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#141517]/20"
-                    >
-                      {brokers.map((b) => (
-                        <option key={b.id} value={b.id}>
-                          {b.name} — {b.agencyName}
-                        </option>
-                      ))}
-                    </select>
-                    <ChevronDown
-                      aria-hidden="true"
-                      className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#686C74]"
-                    />
-                  </div>
+                  <h1 className="font-editorial text-xl font-medium tracking-tight text-[#141517]">
+                    {activeBroker ? activeBroker.name : selectedBrokerId}
+                  </h1>
 
                   {activeBroker && (
                     <span className="inline-flex items-center gap-1 rounded-full bg-[#0E8A5F]/10 px-2.5 py-1 text-xs font-medium tabular-nums text-[#0B6E4B] ring-1 ring-inset ring-[#0E8A5F]/20">
@@ -702,16 +593,17 @@ export function BrokerWorkspace({ market, onDataMutated }: BrokerWorkspaceProps)
                 </div>
 
                 {activeBroker && (
-                  <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[#686C74]">
-                    <span>{activeBroker.agencyName}</span>
+                  <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[#686C74]">
+                    <span className="font-medium text-[#4E525A]">{activeBroker.agencyName}</span>
                     <span className="tabular-nums">Accuracy {activeBroker.accuracyRate}%</span>
                     <span className="tabular-nums">SLA {activeBroker.responseSlaMinutes}m</span>
+                    <span className="capitalize">{activeBroker.market} Market</span>
                   </div>
                 )}
               </div>
             </div>
 
-            {/* Right: Merit Ring, Tier Badge, Compliance Strikes & Join Sheet Trigger */}
+            {/* Right: Merit Ring, Tier Badge, Compliance Strikes & Refresh */}
             <div className="flex flex-wrap items-center gap-3 sm:gap-4">
               {activeBroker && (
                 <>
@@ -730,47 +622,17 @@ export function BrokerWorkspace({ market, onDataMutated }: BrokerWorkspaceProps)
                 </>
               )}
 
-              <div className="flex items-center gap-2">
-                <motion.button
-                  type="button"
-                  whileTap={{ scale: 0.94 }}
-                  onClick={() => {
-                    void loadBrokers();
-                    if (selectedBrokerId) void loadBrokerFeed(selectedBrokerId);
-                  }}
-                  disabled={loadingBrokers || loadingFeed}
-                  title="Refresh advisor studio"
-                  aria-label="Refresh advisor studio"
-                  className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-[#F4F2ED] text-[#4E525A] ring-1 ring-inset ring-black/[0.06] transition-colors hover:bg-[#EAE7DF] hover:text-[#141517] disabled:opacity-50"
-                >
-                  <RefreshCw
-                    className={`h-4 w-4 ${loadingBrokers || loadingFeed ? 'animate-spin' : ''}`}
-                  />
-                </motion.button>
-
-                <motion.button
-                  type="button"
-                  whileTap={{ scale: 0.97 }}
-                  onClick={() => setShowRegisterSheet((v) => !v)}
-                  className={`inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold transition-colors ${
-                    showRegisterSheet
-                      ? 'bg-[#F4F2ED] text-[#141517] ring-1 ring-inset ring-black/10'
-                      : 'bg-[#141517] text-white shadow-ios-sm hover:bg-[#25272C]'
-                  }`}
-                >
-                  {showRegisterSheet ? (
-                    <>
-                      <X className="h-3.5 w-3.5" />
-                      Close
-                    </>
-                  ) : (
-                    <>
-                      <Plus className="h-3.5 w-3.5" />
-                      Join as Licensed Advisor
-                    </>
-                  )}
-                </motion.button>
-              </div>
+              <motion.button
+                type="button"
+                whileTap={{ scale: 0.94 }}
+                onClick={() => void loadBrokerFeed(selectedBrokerId)}
+                disabled={loadingFeed}
+                title="Refresh advisor studio"
+                aria-label="Refresh advisor studio"
+                className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-[#F4F2ED] text-[#4E525A] ring-1 ring-inset ring-black/[0.06] transition-colors hover:bg-[#EAE7DF] hover:text-[#141517] disabled:opacity-50"
+              >
+                <RefreshCw className={`h-4 w-4 ${loadingFeed ? 'animate-spin' : ''}`} />
+              </motion.button>
             </div>
           </div>
 
@@ -800,127 +662,6 @@ export function BrokerWorkspace({ market, onDataMutated }: BrokerWorkspaceProps)
             </div>
           )}
         </div>
-
-        {/* Collapsible "+ Join as Licensed Advisor" iOS Sheet */}
-        <AnimatePresence initial={false}>
-          {showRegisterSheet && (
-            <motion.div
-              initial={{ height: 0, opacity: 0 }}
-              animate={{ height: 'auto', opacity: 1 }}
-              exit={{ height: 0, opacity: 0 }}
-              transition={{ duration: 0.32, ease: EASE_APPLE }}
-              className="overflow-hidden border-t border-black/[0.06] bg-[#FAF9F6]"
-            >
-              <form onSubmit={handleRegisterBroker} className="p-5 sm:p-6">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h2 className="font-editorial text-xl font-medium text-[#141517]">
-                      Join as a Licensed Advisor
-                    </h2>
-                    <p className="mt-0.5 text-xs text-[#686C74]">
-                      Instant credential format verification for GOEIC (Egypt), DLD RERA (Dubai),
-                      and REGA FAL (KSA).
-                    </p>
-                  </div>
-                </div>
-
-                <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
-                  <div>
-                    <label htmlFor="reg-name" className="block text-xs font-medium text-[#4E525A]">
-                      Advisor Full Name
-                    </label>
-                    <input
-                      id="reg-name"
-                      required
-                      value={regName}
-                      onChange={(e) => setRegName(e.target.value)}
-                      placeholder={market === 'cairo' ? 'Omar Mansour' : 'Layla Al-Hashimi'}
-                      className={INPUT_CLASS}
-                    />
-                  </div>
-                  <div>
-                    <label
-                      htmlFor="reg-agency"
-                      className="block text-xs font-medium text-[#4E525A]"
-                    >
-                      Brokerage Agency
-                    </label>
-                    <input
-                      id="reg-agency"
-                      required
-                      value={regAgency}
-                      onChange={(e) => setRegAgency(e.target.value)}
-                      placeholder={
-                        market === 'cairo' ? 'Nile Crest Advisory' : 'Emirates Prime Realty'
-                      }
-                      className={INPUT_CLASS}
-                    />
-                  </div>
-                  <div>
-                    <label
-                      htmlFor="reg-authority"
-                      className="block text-xs font-medium text-[#4E525A]"
-                    >
-                      Regulatory Authority
-                    </label>
-                    <select
-                      id="reg-authority"
-                      value={regAuthority}
-                      onChange={(e) => setRegAuthority(e.target.value as LicenseAuthority)}
-                      className={INPUT_CLASS}
-                    >
-                      <option value="GOEIC">GOEIC (Egypt)</option>
-                      <option value="DLD_RERA">DLD_RERA (Dubai)</option>
-                      <option value="REGA_FAL">REGA_FAL (KSA)</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label htmlFor="reg-lic" className="block text-xs font-medium text-[#4E525A]">
-                      License Number
-                    </label>
-                    <input
-                      id="reg-lic"
-                      required
-                      value={regLicenseNumber}
-                      onChange={(e) => setRegLicenseNumber(e.target.value)}
-                      className={`${INPUT_CLASS} tabular-nums`}
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="reg-dist" className="block text-xs font-medium text-[#4E525A]">
-                      Districts (comma-separated)
-                    </label>
-                    <input
-                      id="reg-dist"
-                      required
-                      value={regDistricts}
-                      onChange={(e) => setRegDistricts(e.target.value)}
-                      className={INPUT_CLASS}
-                    />
-                  </div>
-                </div>
-
-                <div className="mt-5 flex justify-end gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() => setShowRegisterSheet(false)}
-                    className="rounded-full bg-[#ECEAE3] px-4 py-2 text-xs font-semibold text-[#4E525A] transition-colors hover:bg-[#E2DFD6]"
-                  >
-                    Cancel
-                  </button>
-                  <motion.button
-                    type="submit"
-                    whileTap={{ scale: 0.98 }}
-                    disabled={registering}
-                    className="rounded-full bg-[#0E8A5F] px-5 py-2 text-xs font-semibold text-white shadow-ios-sm transition-opacity hover:opacity-95 disabled:opacity-50"
-                  >
-                    {registering ? 'Verifying Credentials...' : 'Verify License & Enter Studio'}
-                  </motion.button>
-                </div>
-              </form>
-            </motion.div>
-          )}
-        </AnimatePresence>
       </section>
 
       {/* iOS Segmented View Switcher */}

@@ -3,6 +3,21 @@ export type IntentTier = 'explorer' | 'silver' | 'gold';
 export type BrokerTier = 'standard' | 'pro' | 'elite';
 export type LicenseAuthority = 'GOEIC' | 'DLD_RERA' | 'REGA_FAL';
 export type PaymentMode = 'cash' | 'installments' | 'mortgage';
+export type AuthRole = 'public' | 'buyer' | 'broker' | 'ops';
+
+export interface OpsOfficerProfile {
+  id: string;
+  name: string;
+  clearance: string;
+}
+
+export interface AuthMeResponse {
+  authenticated: boolean;
+  role: AuthRole;
+  actorId: string | null;
+  profile: BuyerProfile | Broker | OpsOfficerProfile | null;
+  demoMode: boolean;
+}
 
 export interface BuyerProfile {
   blindBuyerId: string; // e.g. "BUY-4821"

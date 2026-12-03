@@ -8,6 +8,7 @@ import { BrokerTierBadge } from './StatusBadges';
 interface PublicTrustWorkspaceProps {
   market: Market;
   refreshSignal?: number;
+  embedded?: boolean;
 }
 
 const EASE_APPLE = [0.22, 1, 0.36, 1] as const;
@@ -85,7 +86,11 @@ function RankMedallion({ rank }: { rank: number }) {
   );
 }
 
-export function PublicTrustWorkspace({ market, refreshSignal = 0 }: PublicTrustWorkspaceProps) {
+export function PublicTrustWorkspace({
+  market,
+  refreshSignal = 0,
+  embedded = false,
+}: PublicTrustWorkspaceProps) {
   const [scope, setScope] = useState<Market | 'all'>(market);
   const [stats, setStats] = useState<PublicStatsResponse | null>(null);
   const [loading, setLoading] = useState(false);
@@ -150,66 +155,34 @@ export function PublicTrustWorkspace({ market, refreshSignal = 0 }: PublicTrustW
       animate="visible"
       className="space-y-6 sm:space-y-8"
     >
-      {/* Full-Bleed Architectural Privacy Hero */}
-      <motion.section
-        variants={itemVariants}
-        className="relative flex min-h-[380px] flex-col justify-between overflow-hidden rounded-[28px] shadow-ios-lg ring-1 ring-black/[0.06] sm:min-h-[430px]"
-      >
-        <img
-          src="/images/sanctuary-hero.jpg"
-          alt="Sunlit architectural courtyard representing BeitEznak client privacy"
-          className="absolute inset-0 h-full w-full object-cover object-center"
-        />
-        <div
-          aria-hidden="true"
-          className="absolute inset-0 bg-gradient-to-t from-[#141517]/55 via-[#141517]/15 to-[#141517]/20"
-        />
-
-        {/* Quiet Top Status Strip */}
-        <div className="relative z-10 flex items-center justify-between gap-3 p-5 sm:p-7">
-          <div className="ios-glass inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-xs font-semibold text-[#141517]">
-            <span
-              className={`h-2 w-2 rounded-full ${
-                stats?.zeroPiiGuarantee !== false ? 'bg-[#0E8A5F]' : 'bg-[#B68938]'
-              }`}
-            />
-            {stats?.zeroPiiGuarantee !== false
-              ? 'Zero-Data-Sale Guarantee Verified'
-              : 'Verification Check Pending'}
+      {/* Full-Bleed Architectural Privacy Hero (or compact header bar when embedded in LandingView) */}
+      {embedded ? (
+        <motion.div
+          variants={itemVariants}
+          className="flex flex-wrap items-end justify-between gap-4 pt-2"
+        >
+          <div className="max-w-2xl">
+            <div className="inline-flex items-center gap-2 rounded-full bg-[#0E8A5F]/10 px-3 py-1 text-xs font-semibold text-[#0B6E4B] ring-1 ring-inset ring-[#0E8A5F]/20">
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  stats?.zeroPiiGuarantee !== false ? 'bg-[#0E8A5F]' : 'bg-[#B68938]'
+                }`}
+              />
+              Live Public Trust Ledger
+            </div>
+            <h2 className="mt-3 font-editorial text-2xl font-medium leading-tight tracking-tight text-[#141517] sm:text-3xl">
+              Privacy you don&apos;t have to take on faith.
+            </h2>
+            <p className="mt-1.5 text-sm leading-relaxed text-[#686C74]">
+              Real-time anti-spam telemetry and licensed advisor merit rankings across Cairo and Dubai.
+            </p>
           </div>
 
-          <motion.button
-            type="button"
-            whileTap={{ scale: 0.94 }}
-            onClick={() => void loadStats(scope)}
-            disabled={loading}
-            title="Refresh live transparency ledger"
-            aria-label="Refresh live transparency ledger"
-            className="ios-glass inline-flex h-9 w-9 items-center justify-center rounded-full text-[#141517] transition-opacity hover:opacity-85 disabled:opacity-50"
-          >
-            <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
-          </motion.button>
-        </div>
-
-        {/* Translucent Alabaster-Glass Editorial Bottom Overlay */}
-        <div className="relative z-10 m-4 rounded-[22px] p-5 ios-glass sm:m-6 sm:p-7">
-          <div className="flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
-            <div className="max-w-2xl">
-              <h1 className="font-editorial text-3xl font-medium leading-[1.12] tracking-tight text-[#141517] sm:text-[42px]">
-                Privacy you don&apos;t have to take on faith.
-              </h1>
-              <p className="mt-2.5 text-sm leading-relaxed text-[#4E525A]">
-                Your phone number never leaves BeitEznak&apos;s isolated AES-256-GCM Privacy Vault.
-                Licensed advisors earn access to verified buyers strictly through honest pricing,
-                fast response times, and spotless compliance.
-              </p>
-            </div>
-
-            {/* iOS Segmented Scope Switcher */}
+          <div className="flex items-center gap-2">
             <div
               role="group"
               aria-label="Filter public trust ledger by market"
-              className="inline-flex shrink-0 self-start rounded-full bg-[#141517]/[0.06] p-1 text-xs lg:self-end"
+              className="inline-flex rounded-full bg-[#141517]/[0.06] p-1 text-xs"
             >
               {(['all', 'cairo', 'dubai'] as const).map((opt) => {
                 const active = scope === opt;
@@ -224,7 +197,7 @@ export function PublicTrustWorkspace({ market, refreshSignal = 0 }: PublicTrustW
                   >
                     {active && (
                       <motion.span
-                        layoutId="trustScopePill"
+                        layoutId="trustScopePillEmbedded"
                         transition={{ type: 'spring', stiffness: 420, damping: 34 }}
                         className="absolute inset-0 rounded-full bg-white shadow-ios-sm"
                       />
@@ -236,9 +209,109 @@ export function PublicTrustWorkspace({ market, refreshSignal = 0 }: PublicTrustW
                 );
               })}
             </div>
+            <motion.button
+              type="button"
+              whileTap={{ scale: 0.94 }}
+              onClick={() => void loadStats(scope)}
+              disabled={loading}
+              title="Refresh live transparency ledger"
+              aria-label="Refresh live transparency ledger"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-white text-[#141517] shadow-ios-sm ring-1 ring-black/[0.06] transition-opacity hover:opacity-85 disabled:opacity-50"
+            >
+              <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+            </motion.button>
           </div>
-        </div>
-      </motion.section>
+        </motion.div>
+      ) : (
+        <motion.section
+          variants={itemVariants}
+          className="relative flex min-h-[380px] flex-col justify-between overflow-hidden rounded-[28px] shadow-ios-lg ring-1 ring-black/[0.06] sm:min-h-[430px]"
+        >
+          <img
+            src="/images/sanctuary-hero.jpg"
+            alt="Sunlit architectural courtyard representing BeitEznak client privacy"
+            className="absolute inset-0 h-full w-full object-cover object-center"
+          />
+          <div
+            aria-hidden="true"
+            className="absolute inset-0 bg-gradient-to-t from-[#141517]/55 via-[#141517]/15 to-[#141517]/20"
+          />
+
+          {/* Quiet Top Status Strip */}
+          <div className="relative z-10 flex items-center justify-between gap-3 p-5 sm:p-7">
+            <div className="ios-glass inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-xs font-semibold text-[#141517]">
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  stats?.zeroPiiGuarantee !== false ? 'bg-[#0E8A5F]' : 'bg-[#B68938]'
+                }`}
+              />
+              {stats?.zeroPiiGuarantee !== false
+                ? 'Zero-Data-Sale Guarantee Verified'
+                : 'Verification Check Pending'}
+            </div>
+
+            <motion.button
+              type="button"
+              whileTap={{ scale: 0.94 }}
+              onClick={() => void loadStats(scope)}
+              disabled={loading}
+              title="Refresh live transparency ledger"
+              aria-label="Refresh live transparency ledger"
+              className="ios-glass inline-flex h-9 w-9 items-center justify-center rounded-full text-[#141517] transition-opacity hover:opacity-85 disabled:opacity-50"
+            >
+              <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+            </motion.button>
+          </div>
+
+          {/* Translucent Alabaster-Glass Editorial Bottom Overlay */}
+          <div className="relative z-10 m-4 rounded-[22px] p-5 ios-glass sm:m-6 sm:p-7">
+            <div className="flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
+              <div className="max-w-2xl">
+                <h1 className="font-editorial text-3xl font-medium leading-[1.12] tracking-tight text-[#141517] sm:text-[42px]">
+                  Privacy you don&apos;t have to take on faith.
+                </h1>
+                <p className="mt-2.5 text-sm leading-relaxed text-[#4E525A]">
+                  Your phone number never leaves BeitEznak&apos;s isolated AES-256-GCM Privacy Vault.
+                  Licensed advisors earn access to verified buyers strictly through honest pricing,
+                  fast response times, and spotless compliance.
+                </p>
+              </div>
+
+              {/* iOS Segmented Scope Switcher */}
+              <div
+                role="group"
+                aria-label="Filter public trust ledger by market"
+                className="inline-flex shrink-0 self-start rounded-full bg-[#141517]/[0.06] p-1 text-xs lg:self-end"
+              >
+                {(['all', 'cairo', 'dubai'] as const).map((opt) => {
+                  const active = scope === opt;
+                  return (
+                    <button
+                      key={opt}
+                      type="button"
+                      onClick={() => setScope(opt)}
+                      className={`relative rounded-full px-3.5 py-1.5 font-semibold transition-colors ${
+                        active ? 'text-[#141517]' : 'text-[#5C6068] hover:text-[#141517]'
+                      }`}
+                    >
+                      {active && (
+                        <motion.span
+                          layoutId="trustScopePill"
+                          transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+                          className="absolute inset-0 rounded-full bg-white shadow-ios-sm"
+                        />
+                      )}
+                      <span className="relative z-10">
+                        {opt === 'all' ? 'All Markets' : opt === 'cairo' ? 'Cairo' : 'Dubai'}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        </motion.section>
+      )}
 
       {error && (
         <div

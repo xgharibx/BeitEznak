@@ -5,7 +5,12 @@ import { scanAndScrubLeakage } from '../agents/antiLeakageAgent.js';
 import { parseConciergeMessage } from '../agents/conciergeAgent.js';
 import { matchBrokersForBrief } from '../agents/meritMatcherAgent.js';
 import type { CoreDb } from '../db/coreDb.js';
-import { parseWithSchema, setBuyerSessionCookie } from '../middleware/security.js';
+import {
+  parseWithSchema,
+  requireAuthenticated,
+  requireRole,
+  setBuyerSessionCookie,
+} from '../middleware/security.js';
 import type { Currency, DemandBrief, Market } from '../types.js';
 import { normalizePhoneNumber, type VaultCrypto } from '../vault/crypto.js';
 import type { VaultDb } from '../vault/vaultDb.js';
@@ -150,8 +155,21 @@ export function createBuyerRoutes(deps: {
   });
 
   // GET /api/buyers/:blindBuyerId
-  router.get('/buyers/:blindBuyerId', (req, res) => {
-    const buyer = deps.coreDb.getBuyer(req.params.blindBuyerId);
+  router.get('/buyers/:blindBuyerId', requireAuthenticated, (req, res) => {
+    const actor = req.veilActor!;
+    const targetBuyerId = String(req.params.blindBuyerId);
+    const isOwner = actor.role === 'buyer' && actor.actorId === targetBuyerId;
+    const isOps = actor.role === 'ops';
+
+    if (!isOwner && !isOps) {
+      res.status(403).json({
+        error: 'Forbidden. You can only access your own private buyer pass.',
+        code: 'FORBIDDEN_RESOURCE',
+      });
+      return;
+    }
+
+    const buyer = deps.coreDb.getBuyer(targetBuyerId);
     if (!buyer) {
       res.status(404).json({ error: 'Buyer profile not found.', code: 'BUYER_NOT_FOUND' });
       return;
@@ -165,7 +183,7 @@ export function createBuyerRoutes(deps: {
   });
 
   // POST /api/ai/concierge/parse
-  router.post('/ai/concierge/parse', async (req, res, next) => {
+  router.post('/ai/concierge/parse', requireRole('buyer'), async (req, res, next) => {
     try {
       const body = parseWithSchema(ConciergeParseSchema, req.body, res);
       if (!body) return;
@@ -178,11 +196,20 @@ export function createBuyerRoutes(deps: {
   });
 
   // POST /api/buyers/:blindBuyerId/verify-bpi
-  router.post('/buyers/:blindBuyerId/verify-bpi', (req, res) => {
+  router.post('/buyers/:blindBuyerId/verify-bpi', requireRole('buyer'), (req, res) => {
+    const targetBuyerId = String(req.params.blindBuyerId);
+    if (req.veilActor!.actorId !== targetBuyerId) {
+      res.status(403).json({
+        error: 'Forbidden. You can only verify BPI for your own private buyer pass.',
+        code: 'FORBIDDEN_RESOURCE',
+      });
+      return;
+    }
+
     const body = parseWithSchema(VerifyBpiSchema, req.body, res);
     if (!body) return;
 
-    const existing = deps.coreDb.getBuyer(req.params.blindBuyerId);
+    const existing = deps.coreDb.getBuyer(targetBuyerId);
     if (!existing) {
       res.status(404).json({ error: 'Buyer profile not found.', code: 'BUYER_NOT_FOUND' });
       return;
@@ -222,11 +249,20 @@ export function createBuyerRoutes(deps: {
   });
 
   // POST /api/buyers/:blindBuyerId/briefs
-  router.post('/buyers/:blindBuyerId/briefs', (req, res) => {
+  router.post('/buyers/:blindBuyerId/briefs', requireRole('buyer'), (req, res) => {
+    const targetBuyerId = String(req.params.blindBuyerId);
+    if (req.veilActor!.actorId !== targetBuyerId) {
+      res.status(403).json({
+        error: 'Forbidden. You can only publish demand briefs under your own private buyer pass.',
+        code: 'FORBIDDEN_RESOURCE',
+      });
+      return;
+    }
+
     const body = parseWithSchema(CreateBriefSchema, req.body, res);
     if (!body) return;
 
-    const buyer = deps.coreDb.getBuyer(req.params.blindBuyerId);
+    const buyer = deps.coreDb.getBuyer(targetBuyerId);
     if (!buyer) {
       res.status(404).json({ error: 'Buyer profile not found.', code: 'BUYER_NOT_FOUND' });
       return;

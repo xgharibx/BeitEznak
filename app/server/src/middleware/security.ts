@@ -44,7 +44,7 @@ export function createHelmetMiddleware(): RequestHandler {
   });
 }
 
-function timingSafeCompareSecret(provided: string, expected: string): boolean {
+export function timingSafeCompareSecret(provided: string, expected: string): boolean {
   const providedBuf = Buffer.from(provided, 'utf8');
   const expectedBuf = Buffer.from(expected, 'utf8');
   const providedHash = crypto.createHash('sha256').update(providedBuf).digest();
@@ -56,27 +56,58 @@ function timingSafeCompareSecret(provided: string, expected: string): boolean {
   return hashMatches && crypto.timingSafeEqual(providedBuf, expectedBuf);
 }
 
+export function requireAuthenticated(req: Request, res: Response, next: NextFunction): void {
+  if (!req.veilActor) {
+    res.status(401).json({
+      error: 'Authentication required. Please sign in to BeitEznak.',
+      code: 'AUTH_REQUIRED',
+    });
+    return;
+  }
+  next();
+}
+
+export function requireRole(...allowedRoles: Array<RequestActor['role']>): RequestHandler {
+  return (req: Request, res: Response, next: NextFunction) => {
+    if (!req.veilActor) {
+      res.status(401).json({
+        error: 'Authentication required. Please sign in to BeitEznak.',
+        code: 'AUTH_REQUIRED',
+      });
+      return;
+    }
+    if (!allowedRoles.includes(req.veilActor.role)) {
+      res.status(403).json({
+        error: 'Forbidden. Your account role does not have permission for this action.',
+        code: 'FORBIDDEN_ROLE',
+      });
+      return;
+    }
+    next();
+  };
+}
+
 export function createRequireOpsAdmin(configuredAdminKey?: string): RequestHandler {
   return (req: Request, res: Response, next: NextFunction) => {
-    const isStrictProduction =
-      process.env.NODE_ENV === 'production' && process.env.DEMO_MODE !== 'true';
-
-    if (!isStrictProduction) {
+    // 1. Allow authenticated Ops session (signed httpOnly cookie)
+    if (req.veilActor?.role === 'ops') {
       next();
       return;
     }
 
+    // 2. Allow machine-to-machine / strict X-Ops-Admin-Key header
     const providedKey = req.header('X-Ops-Admin-Key')?.trim();
-    if (!providedKey) {
-      res.status(401).json({
-        error: 'Ops admin authentication required. Provide X-Ops-Admin-Key header.',
-        code: 'OPS_AUTH_REQUIRED',
-      });
-      return;
-    }
-
-    const expectedKey = (configuredAdminKey ?? process.env.VEIL_OPS_ADMIN_KEY)?.trim();
-    if (!expectedKey || !timingSafeCompareSecret(providedKey, expectedKey)) {
+    if (providedKey) {
+      const expectedKey = (configuredAdminKey ?? process.env.VEIL_OPS_ADMIN_KEY)?.trim();
+      if (expectedKey && timingSafeCompareSecret(providedKey, expectedKey)) {
+        req.veilActor = {
+          role: 'ops',
+          actorId: 'OPS-ADMIN-KEY',
+          source: 'signed_cookie',
+        };
+        next();
+        return;
+      }
       res.status(403).json({
         error: 'Forbidden. Invalid Ops admin credentials.',
         code: 'OPS_AUTH_FORBIDDEN',
@@ -84,7 +115,19 @@ export function createRequireOpsAdmin(configuredAdminKey?: string): RequestHandl
       return;
     }
 
-    next();
+    // 3. Reject non-ops signed-in actors with 403, unauthenticated visitors with 401
+    if (req.veilActor) {
+      res.status(403).json({
+        error: 'Forbidden. Compliance Vault access is restricted to Ops officers.',
+        code: 'OPS_AUTH_FORBIDDEN',
+      });
+      return;
+    }
+
+    res.status(401).json({
+      error: 'Ops admin authentication required. Sign in as Compliance Officer or provide X-Ops-Admin-Key header.',
+      code: 'OPS_AUTH_REQUIRED',
+    });
   };
 }
 
@@ -142,14 +185,15 @@ export function createActorMiddleware(vaultCrypto: VaultCrypto): RequestHandler 
   };
 }
 
-export function setBuyerSessionCookie(
+export function setRoleSessionCookie(
   res: Response,
   vaultCrypto: VaultCrypto,
-  blindBuyerId: string
+  role: RequestActor['role'],
+  actorId: string
 ): void {
   const token = vaultCrypto.signSessionToken({
-    role: 'buyer',
-    actorId: blindBuyerId,
+    role,
+    actorId,
     issuedAt: Date.now(),
   });
   res.cookie(VEIL_SESSION_COOKIE_NAME, token, {
@@ -159,6 +203,23 @@ export function setBuyerSessionCookie(
     maxAge: 7 * 24 * 60 * 60 * 1000,
     path: '/',
   });
+}
+
+export function clearSessionCookie(res: Response): void {
+  res.clearCookie(VEIL_SESSION_COOKIE_NAME, {
+    httpOnly: true,
+    sameSite: 'strict',
+    secure: process.env.NODE_ENV === 'production',
+    path: '/',
+  });
+}
+
+export function setBuyerSessionCookie(
+  res: Response,
+  vaultCrypto: VaultCrypto,
+  blindBuyerId: string
+): void {
+  setRoleSessionCookie(res, vaultCrypto, 'buyer', blindBuyerId);
 }
 
 export function parseWithSchema<T>(
