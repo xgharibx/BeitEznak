@@ -8,7 +8,7 @@ import type { VaultCrypto } from '../vault/crypto.js';
 export const VEIL_SESSION_COOKIE_NAME = 'veil_session';
 
 export interface RequestActor {
-  role: 'buyer' | 'broker' | 'ops';
+  role: 'buyer' | 'broker' | 'developer' | 'ops';
   actorId: string;
   source: 'signed_cookie' | 'demo_header';
 }
@@ -168,7 +168,10 @@ export function createActorMiddleware(vaultCrypto: VaultCrypto): RequestHandler 
       if (demoHeader) {
         const [rolePart, actorIdPart] = demoHeader.split(':');
         if (
-          (rolePart === 'buyer' || rolePart === 'broker' || rolePart === 'ops') &&
+          (rolePart === 'buyer' ||
+            rolePart === 'broker' ||
+            rolePart === 'developer' ||
+            rolePart === 'ops') &&
           actorIdPart &&
           /^[A-Za-z0-9_-]{2,40}$/.test(actorIdPart)
         ) {

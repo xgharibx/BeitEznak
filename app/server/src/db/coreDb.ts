@@ -5,16 +5,22 @@ import { DatabaseSync } from 'node:sqlite';
 import { evaluateDoubleBlindReview } from '../agents/meritMatcherAgent.js';
 import type {
   Broker,
+  BrokerPlanKey,
   BrokerReviewRating,
+  BrokerSubscription,
   BrokerTier,
+  BuyerAuthMode,
   BuyerProfile,
   BuyerReviewRating,
   ChatMessage,
   ClientProtectionCertificate,
+  CommissionAdvance,
   ComplianceEvent,
   ComplianceEventType,
   Currency,
   DemandBrief,
+  DemandHeatmapCluster,
+  DeveloperInventoryItem,
   DoubleBlindReview,
   IntentTier,
   LicenseAuthority,
@@ -53,6 +59,11 @@ interface RawBuyerRow {
   quiet_hours_start: string;
   quiet_hours_end: string;
   ghost_mode: number;
+  auth_mode: BuyerAuthMode | null;
+  paused_hunt: number | null;
+  referral_code: string | null;
+  referred_by_code: string | null;
+  referral_bonus_credit: string | null;
   created_at: string;
 }
 
@@ -209,6 +220,11 @@ interface RawCertRow {
   issued_at: string;
 }
 
+function defaultReferralCode(blindBuyerId: string): string {
+  const suffix = blindBuyerId.replace(/^BUY-/i, '').toUpperCase();
+  return `IZN-${suffix}`;
+}
+
 function mapBuyer(row: RawBuyerRow): BuyerProfile {
   return {
     blindBuyerId: row.blind_buyer_id,
@@ -224,6 +240,11 @@ function mapBuyer(row: RawBuyerRow): BuyerProfile {
       end: row.quiet_hours_end,
     },
     ghostMode: Boolean(row.ghost_mode),
+    authMode: row.auth_mode === 'ghost_key' ? 'ghost_key' : 'vault_phone',
+    pausedHunt: Boolean(row.paused_hunt),
+    referralCode: row.referral_code || defaultReferralCode(row.blind_buyer_id),
+    referredByCode: row.referred_by_code ?? null,
+    referralBonusCredit: row.referral_bonus_credit ?? null,
     createdAt: row.created_at,
   };
 }
@@ -406,6 +427,11 @@ export function createCoreDb(dbPath: string) {
       quiet_hours_start TEXT NOT NULL,
       quiet_hours_end TEXT NOT NULL,
       ghost_mode INTEGER NOT NULL DEFAULT 1,
+      auth_mode TEXT NOT NULL DEFAULT 'vault_phone' CHECK (auth_mode IN ('ghost_key', 'vault_phone')),
+      paused_hunt INTEGER NOT NULL DEFAULT 0,
+      referral_code TEXT,
+      referred_by_code TEXT,
+      referral_bonus_credit TEXT,
       created_at TEXT NOT NULL
     );
 
@@ -576,7 +602,72 @@ export function createCoreDb(dbPath: string) {
       response_json TEXT NOT NULL,
       created_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS broker_subscriptions (
+      broker_id TEXT PRIMARY KEY,
+      plan_key TEXT NOT NULL CHECK (plan_key IN ('standard', 'pro_compliance', 'elite_desk')),
+      plan_label TEXT NOT NULL,
+      monthly_fee REAL NOT NULL,
+      currency TEXT NOT NULL CHECK (currency IN ('EGP', 'AED')),
+      masked_minutes_included INTEGER NOT NULL,
+      status TEXT NOT NULL DEFAULT 'active',
+      updated_at TEXT NOT NULL,
+      FOREIGN KEY (broker_id) REFERENCES brokers(id)
+    );
+
+    CREATE TABLE IF NOT EXISTS commission_advances (
+      id TEXT PRIMARY KEY,
+      cert_id TEXT NOT NULL UNIQUE,
+      broker_id TEXT NOT NULL,
+      market TEXT NOT NULL CHECK (market IN ('cairo', 'dubai')),
+      currency TEXT NOT NULL CHECK (currency IN ('EGP', 'AED')),
+      gross_broker_payout REAL NOT NULL,
+      advance_pct REAL NOT NULL,
+      advance_amount REAL NOT NULL,
+      factoring_fee_amount REAL NOT NULL,
+      net_disbursement_amount REAL NOT NULL,
+      status TEXT NOT NULL DEFAULT 'approved_48h',
+      requested_at TEXT NOT NULL,
+      FOREIGN KEY (broker_id) REFERENCES brokers(id)
+    );
+
+    CREATE TABLE IF NOT EXISTS developer_inventory (
+      id TEXT PRIMARY KEY,
+      developer_name TEXT NOT NULL,
+      project_name TEXT NOT NULL,
+      market TEXT NOT NULL CHECK (market IN ('cairo', 'dubai')),
+      district TEXT NOT NULL,
+      unit_type TEXT NOT NULL,
+      area_sqm REAL NOT NULL,
+      official_price REAL NOT NULL,
+      currency TEXT NOT NULL CHECK (currency IN ('EGP', 'AED')),
+      min_down_payment_pct REAL NOT NULL,
+      max_installment_years INTEGER NOT NULL,
+      delivery_year INTEGER NOT NULL,
+      units_available INTEGER NOT NULL,
+      verified_at TEXT NOT NULL
+    );
   `);
+
+  // Non-destructive backward-compatible column migration for pre-existing local SQLite files
+  const existingBuyerCols = new Set(
+    (db.prepare('PRAGMA table_info(buyers)').all() as Array<{ name: string }>).map((c) => c.name)
+  );
+  if (!existingBuyerCols.has('auth_mode')) {
+    db.exec("ALTER TABLE buyers ADD COLUMN auth_mode TEXT NOT NULL DEFAULT 'vault_phone'");
+  }
+  if (!existingBuyerCols.has('paused_hunt')) {
+    db.exec('ALTER TABLE buyers ADD COLUMN paused_hunt INTEGER NOT NULL DEFAULT 0');
+  }
+  if (!existingBuyerCols.has('referral_code')) {
+    db.exec('ALTER TABLE buyers ADD COLUMN referral_code TEXT');
+  }
+  if (!existingBuyerCols.has('referred_by_code')) {
+    db.exec('ALTER TABLE buyers ADD COLUMN referred_by_code TEXT');
+  }
+  if (!existingBuyerCols.has('referral_bonus_credit')) {
+    db.exec('ALTER TABLE buyers ADD COLUMN referral_bonus_credit TEXT');
+  }
 
   function generateUniqueBlindBuyerId(): string {
     for (let i = 0; i < 30; i++) {
@@ -591,12 +682,20 @@ export function createCoreDb(dbPath: string) {
   }
 
   function createBuyer(buyer: BuyerProfile): BuyerProfile {
+    const authMode: BuyerAuthMode = buyer.authMode === 'ghost_key' ? 'ghost_key' : 'vault_phone';
+    const pausedHunt = Boolean(buyer.pausedHunt);
+    const referralCode = buyer.referralCode || defaultReferralCode(buyer.blindBuyerId);
+    const referredByCode = buyer.referredByCode ?? null;
+    const referralBonusCredit = buyer.referralBonusCredit ?? null;
+
     db.prepare(`
       INSERT INTO buyers (
         blind_buyer_id, market, intent_tier, trust_score, show_up_rate,
         hold_status, hold_amount_display, financial_badge,
-        quiet_hours_start, quiet_hours_end, ghost_mode, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        quiet_hours_start, quiet_hours_end, ghost_mode,
+        auth_mode, paused_hunt, referral_code, referred_by_code, referral_bonus_credit,
+        created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       buyer.blindBuyerId,
       buyer.market,
@@ -609,9 +708,46 @@ export function createCoreDb(dbPath: string) {
       buyer.quietHours.start,
       buyer.quietHours.end,
       buyer.ghostMode ? 1 : 0,
+      authMode,
+      pausedHunt ? 1 : 0,
+      referralCode,
+      referredByCode,
+      referralBonusCredit,
       buyer.createdAt
     );
-    return buyer;
+    return {
+      ...buyer,
+      authMode,
+      pausedHunt,
+      referralCode,
+      referredByCode,
+      referralBonusCredit,
+    };
+  }
+
+  function findBuyerByReferralCode(code: string): BuyerProfile | null {
+    const normalized = code.trim().toUpperCase();
+    const row = db
+      .prepare('SELECT * FROM buyers WHERE UPPER(referral_code) = ? LIMIT 1')
+      .get(normalized) as RawBuyerRow | undefined;
+    if (row) return mapBuyer(row);
+    // Fallback for seeded codes matching BUY-XXXX -> IZN-XXXX
+    if (normalized.startsWith('IZN-')) {
+      const candidateId = `BUY-${normalized.slice(4)}`;
+      return getBuyer(candidateId);
+    }
+    return null;
+  }
+
+  function countReferralsByCode(code: string): number {
+    const normalized = code.trim().toUpperCase();
+    return Number(
+      (
+        db
+          .prepare('SELECT COUNT(*) AS cnt FROM buyers WHERE UPPER(referred_by_code) = ?')
+          .get(normalized) as { cnt: number }
+      ).cnt
+    );
   }
 
   function getBuyer(blindBuyerId: string): BuyerProfile | null {
@@ -637,7 +773,12 @@ export function createCoreDb(dbPath: string) {
       holdStatus?: BuyerProfile['holdStatus'];
       holdAmountDisplay?: string | null;
       financialBadge?: string | null;
+      quietHours?: { start: string; end: string };
       ghostMode?: boolean;
+      authMode?: BuyerAuthMode;
+      pausedHunt?: boolean;
+      referredByCode?: string | null;
+      referralBonusCredit?: string | null;
     }
   ): BuyerProfile | null {
     const existing = getBuyer(blindBuyerId);
@@ -661,13 +802,24 @@ export function createCoreDb(dbPath: string) {
           : existing.holdAmountDisplay,
       financialBadge:
         patch.financialBadge !== undefined ? patch.financialBadge : existing.financialBadge,
+      quietHours: patch.quietHours ?? existing.quietHours,
       ghostMode: patch.ghostMode !== undefined ? patch.ghostMode : existing.ghostMode,
+      authMode: patch.authMode ?? existing.authMode ?? 'vault_phone',
+      pausedHunt: patch.pausedHunt !== undefined ? patch.pausedHunt : Boolean(existing.pausedHunt),
+      referredByCode:
+        patch.referredByCode !== undefined ? patch.referredByCode : (existing.referredByCode ?? null),
+      referralBonusCredit:
+        patch.referralBonusCredit !== undefined
+          ? patch.referralBonusCredit
+          : (existing.referralBonusCredit ?? null),
     };
 
     db.prepare(`
       UPDATE buyers
       SET intent_tier = ?, trust_score = ?, show_up_rate = ?,
-          hold_status = ?, hold_amount_display = ?, financial_badge = ?, ghost_mode = ?
+          hold_status = ?, hold_amount_display = ?, financial_badge = ?,
+          quiet_hours_start = ?, quiet_hours_end = ?, ghost_mode = ?,
+          auth_mode = ?, paused_hunt = ?, referred_by_code = ?, referral_bonus_credit = ?
       WHERE blind_buyer_id = ?
     `).run(
       updated.intentTier,
@@ -676,7 +828,13 @@ export function createCoreDb(dbPath: string) {
       updated.holdStatus,
       updated.holdAmountDisplay,
       updated.financialBadge,
+      updated.quietHours.start,
+      updated.quietHours.end,
       updated.ghostMode ? 1 : 0,
+      updated.authMode ?? 'vault_phone',
+      updated.pausedHunt ? 1 : 0,
+      updated.referredByCode ?? null,
+      updated.referralBonusCredit ?? null,
       blindBuyerId
     );
 
@@ -969,6 +1127,30 @@ export function createCoreDb(dbPath: string) {
       `)
       .all(brokerId) as unknown as RawProposalJoinedRow[];
     return rows.map(mapProposal);
+  }
+
+  function getProposal(proposalId: string): Proposal | null {
+    const row = db
+      .prepare(`
+        SELECT p.*, b.name AS broker_name, b.agency_name, b.tier AS broker_tier, b.merit_score AS broker_merit_score
+        FROM proposals p
+        JOIN brokers b ON b.id = p.broker_id
+        WHERE p.id = ?
+        LIMIT 1
+      `)
+      .get(proposalId) as RawProposalJoinedRow | undefined;
+    return row ? mapProposal(row) : null;
+  }
+
+  function updateProposalStatus(
+    proposalId: string,
+    status: Proposal['status']
+  ): Proposal | null {
+    const result = db
+      .prepare('UPDATE proposals SET status = ? WHERE id = ?')
+      .run(status, proposalId);
+    if (Number(result.changes) === 0) return null;
+    return getProposal(proposalId);
   }
 
   function listChatMessages(sessionId: string): ChatMessage[] {
@@ -1470,13 +1652,85 @@ export function createCoreDb(dbPath: string) {
           .get() as { cnt: number }
       ).cnt
     );
+    const zeroPhoneBuyers = Number(
+      (
+        db
+          .prepare("SELECT COUNT(*) AS cnt FROM buyers WHERE auth_mode = 'ghost_key'")
+          .get() as { cnt: number }
+      ).cnt
+    );
+    const zeroPhoneAdoptionPct =
+      totalBuyers > 0 ? Math.round((zeroPhoneBuyers / totalBuyers) * 100) : 0;
+    const matchedBriefs = Number(
+      (
+        db
+          .prepare("SELECT COUNT(*) AS cnt FROM demand_briefs WHERE status IN ('matched', 'viewing', 'revealed')")
+          .get() as { cnt: number }
+      ).cnt
+    );
+    const briefToMatchRatePct =
+      totalBriefs > 0 ? Math.round((matchedBriefs / totalBriefs) * 100) : 100;
+    const totalViewings = Number(
+      (db.prepare('SELECT COUNT(*) AS cnt FROM viewings').get() as { cnt: number }).cnt
+    );
+    const completedViewings = Number(
+      (
+        db
+          .prepare("SELECT COUNT(*) AS cnt FROM viewings WHERE status = 'completed'")
+          .get() as { cnt: number }
+      ).cnt
+    );
+    const viewingCompletionRatePct =
+      totalViewings > 0 ? Math.round((completedViewings / totalViewings) * 100) : 100;
+    const brokerSaasMrrEgp = Number(
+      (
+        db
+          .prepare("SELECT COALESCE(SUM(monthly_fee), 0) AS total FROM broker_subscriptions WHERE currency = 'EGP'")
+          .get() as { total: number }
+      ).total
+    );
+    const brokerSaasMrrAed = Number(
+      (
+        db
+          .prepare("SELECT COALESCE(SUM(monthly_fee), 0) AS total FROM broker_subscriptions WHERE currency = 'AED'")
+          .get() as { total: number }
+      ).total
+    );
+    const protectedPipelineEgp = Number(
+      (
+        db
+          .prepare("SELECT COALESCE(SUM(veil_platform_fee_amount), 0) AS total FROM client_protection_certs WHERE currency = 'EGP'")
+          .get() as { total: number }
+      ).total
+    );
+    const protectedPipelineAed = Number(
+      (
+        db
+          .prepare("SELECT COALESCE(SUM(veil_platform_fee_amount), 0) AS total FROM client_protection_certs WHERE currency = 'AED'")
+          .get() as { total: number }
+      ).total
+    );
+    const referralsCompleted = Number(
+      (
+        db
+          .prepare('SELECT COUNT(*) AS cnt FROM buyers WHERE referred_by_code IS NOT NULL')
+          .get() as { cnt: number }
+      ).cnt
+    );
+    const developerListingsCount = Number(
+      (db.prepare('SELECT COUNT(*) AS cnt FROM developer_inventory').get() as { cnt: number }).cnt
+    );
 
     return {
       metrics: {
         totalBuyers,
         goldBuyers,
         silverBuyers,
+        zeroPhoneBuyers,
+        zeroPhoneAdoptionPct,
         totalBriefs,
+        briefToMatchRatePct,
+        viewingCompletionRatePct,
         totalBrokers,
         activeBrokers,
         suspendedBrokers,
@@ -1486,6 +1740,12 @@ export function createCoreDb(dbPath: string) {
         spamCallsBlocked,
         baitFlagsCaught,
         antiLeakageRedactions,
+        brokerSaasMrrEgp,
+        brokerSaasMrrAed,
+        protectedPipelineEgp,
+        protectedPipelineAed,
+        referralsCompleted,
+        developerListingsCount,
       },
       coreDbSample: {
         dbFile: path.basename(dbPath),
@@ -1494,6 +1754,304 @@ export function createCoreDb(dbPath: string) {
         sampleBuyers: listBuyers(8),
       },
     };
+  }
+
+  function getBrokerSubscription(brokerId: string): BrokerSubscription | null {
+    const row = db
+      .prepare('SELECT * FROM broker_subscriptions WHERE broker_id = ? LIMIT 1')
+      .get(brokerId) as
+      | {
+          broker_id: string;
+          plan_key: BrokerPlanKey;
+          plan_label: string;
+          monthly_fee: number;
+          currency: Currency;
+          masked_minutes_included: number;
+          status: 'active';
+          updated_at: string;
+        }
+      | undefined;
+    if (!row) return null;
+    return {
+      brokerId: row.broker_id,
+      planKey: row.plan_key,
+      planLabel: row.plan_label,
+      monthlyFee: row.monthly_fee,
+      currency: row.currency,
+      maskedMinutesIncluded: row.masked_minutes_included,
+      status: row.status,
+      updatedAt: row.updated_at,
+    };
+  }
+
+  function upsertBrokerSubscription(sub: BrokerSubscription): BrokerSubscription {
+    db.prepare(`
+      INSERT OR REPLACE INTO broker_subscriptions (
+        broker_id, plan_key, plan_label, monthly_fee, currency,
+        masked_minutes_included, status, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      sub.brokerId,
+      sub.planKey,
+      sub.planLabel,
+      sub.monthlyFee,
+      sub.currency,
+      sub.maskedMinutesIncluded,
+      sub.status,
+      sub.updatedAt
+    );
+    return sub;
+  }
+
+  function listCertificatesByBroker(brokerId: string): ClientProtectionCertificate[] {
+    const rows = db
+      .prepare('SELECT * FROM client_protection_certs WHERE broker_id = ? ORDER BY issued_at DESC')
+      .all(brokerId) as unknown as RawCertRow[];
+    return rows.map(mapCert);
+  }
+
+  function listCommissionAdvancesByBroker(brokerId: string): CommissionAdvance[] {
+    const rows = db
+      .prepare('SELECT * FROM commission_advances WHERE broker_id = ? ORDER BY requested_at DESC')
+      .all(brokerId) as Array<{
+      id: string;
+      cert_id: string;
+      broker_id: string;
+      market: Market;
+      currency: Currency;
+      gross_broker_payout: number;
+      advance_pct: number;
+      advance_amount: number;
+      factoring_fee_amount: number;
+      net_disbursement_amount: number;
+      status: 'approved_48h';
+      requested_at: string;
+    }>;
+    return rows.map((r) => ({
+      id: r.id,
+      certId: r.cert_id,
+      brokerId: r.broker_id,
+      market: r.market,
+      currency: r.currency,
+      grossBrokerPayout: r.gross_broker_payout,
+      advancePct: r.advance_pct,
+      advanceAmount: r.advance_amount,
+      factoringFeeAmount: r.factoring_fee_amount,
+      netDisbursementAmount: r.net_disbursement_amount,
+      status: r.status,
+      requestedAt: r.requested_at,
+    }));
+  }
+
+  function createCommissionAdvance(adv: CommissionAdvance): CommissionAdvance {
+    db.prepare(`
+      INSERT INTO commission_advances (
+        id, cert_id, broker_id, market, currency, gross_broker_payout,
+        advance_pct, advance_amount, factoring_fee_amount, net_disbursement_amount,
+        status, requested_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      adv.id,
+      adv.certId,
+      adv.brokerId,
+      adv.market,
+      adv.currency,
+      adv.grossBrokerPayout,
+      adv.advancePct,
+      adv.advanceAmount,
+      adv.factoringFeeAmount,
+      adv.netDisbursementAmount,
+      adv.status,
+      adv.requestedAt
+    );
+    return adv;
+  }
+
+  function listDeveloperInventory(market: Market | 'all' = 'all'): DeveloperInventoryItem[] {
+    const rows = (
+      market === 'all'
+        ? db.prepare('SELECT * FROM developer_inventory ORDER BY verified_at DESC').all()
+        : db
+            .prepare('SELECT * FROM developer_inventory WHERE market = ? ORDER BY verified_at DESC')
+            .all(market)
+    ) as Array<{
+      id: string;
+      developer_name: string;
+      project_name: string;
+      market: Market;
+      district: string;
+      unit_type: string;
+      area_sqm: number;
+      official_price: number;
+      currency: Currency;
+      min_down_payment_pct: number;
+      max_installment_years: number;
+      delivery_year: number;
+      units_available: number;
+      verified_at: string;
+    }>;
+    return rows.map((r) => ({
+      id: r.id,
+      developerName: r.developer_name,
+      projectName: r.project_name,
+      market: r.market,
+      district: r.district,
+      unitType: r.unit_type,
+      areaSqm: r.area_sqm,
+      officialPrice: r.official_price,
+      currency: r.currency,
+      minDownPaymentPct: r.min_down_payment_pct,
+      maxInstallmentYears: r.max_installment_years,
+      deliveryYear: r.delivery_year,
+      unitsAvailable: r.units_available,
+      verifiedAt: r.verified_at,
+    }));
+  }
+
+  function createDeveloperInventoryItem(item: DeveloperInventoryItem): DeveloperInventoryItem {
+    db.prepare(`
+      INSERT INTO developer_inventory (
+        id, developer_name, project_name, market, district, unit_type,
+        area_sqm, official_price, currency, min_down_payment_pct,
+        max_installment_years, delivery_year, units_available, verified_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      item.id,
+      item.developerName,
+      item.projectName,
+      item.market,
+      item.district,
+      item.unitType,
+      item.areaSqm,
+      item.officialPrice,
+      item.currency,
+      item.minDownPaymentPct,
+      item.maxInstallmentYears,
+      item.deliveryYear,
+      item.unitsAvailable,
+      item.verifiedAt
+    );
+    return item;
+  }
+
+  function getDeveloperDemandHeatmap(market: Market | 'all' = 'all'): DemandHeatmapCluster[] {
+    // STRICTLY ZERO-PII AGGREGATION: Joins ONLY non-PII brief & auth_mode metadata, never exposes buyer IDs
+    const rows = (
+      market === 'all'
+        ? db
+            .prepare(`
+              SELECT d.market, d.district, d.unit_type, d.currency, d.budget_min, d.budget_max,
+                     d.payment_mode, d.timeline_days, d.clarity_score, d.intent_tier, b.auth_mode
+              FROM demand_briefs d
+              JOIN buyers b ON b.blind_buyer_id = d.blind_buyer_id
+            `)
+            .all()
+        : db
+            .prepare(`
+              SELECT d.market, d.district, d.unit_type, d.currency, d.budget_min, d.budget_max,
+                     d.payment_mode, d.timeline_days, d.clarity_score, d.intent_tier, b.auth_mode
+              FROM demand_briefs d
+              JOIN buyers b ON b.blind_buyer_id = d.blind_buyer_id
+              WHERE d.market = ?
+            `)
+            .all(market)
+    ) as Array<{
+      market: Market;
+      district: string;
+      unit_type: string;
+      currency: Currency;
+      budget_min: number;
+      budget_max: number;
+      payment_mode: PaymentMode;
+      timeline_days: number;
+      clarity_score: number;
+      intent_tier: IntentTier;
+      auth_mode: BuyerAuthMode | null;
+    }>;
+
+    const grouped = new Map<
+      string,
+      {
+        market: Market;
+        district: string;
+        unitType: string;
+        currency: Currency;
+        rows: typeof rows;
+      }
+    >();
+
+    for (const r of rows) {
+      const key = `${r.market}|${r.district.toLowerCase()}|${r.unit_type.toLowerCase()}`;
+      const existing = grouped.get(key);
+      if (existing) {
+        existing.rows.push(r);
+      } else {
+        grouped.set(key, {
+          market: r.market,
+          district: r.district,
+          unitType: r.unit_type,
+          currency: r.currency,
+          rows: [r],
+        });
+      }
+    }
+
+    const clusters: DemandHeatmapCluster[] = [];
+    for (const bucket of grouped.values()) {
+      const count = bucket.rows.length;
+      const goldCount = bucket.rows.filter((r) => r.intent_tier === 'gold').length;
+      const silverCount = bucket.rows.filter((r) => r.intent_tier === 'silver').length;
+      const explorerCount = bucket.rows.filter((r) => r.intent_tier === 'explorer').length;
+      const avgBudgetMin = Math.round(
+        bucket.rows.reduce((sum, r) => sum + r.budget_min, 0) / count
+      );
+      const avgBudgetMax = Math.round(
+        bucket.rows.reduce((sum, r) => sum + r.budget_max, 0) / count
+      );
+      const totalBuyingPower = Math.round(
+        bucket.rows.reduce((sum, r) => sum + (r.budget_min + r.budget_max) / 2, 0)
+      );
+      const avgTimelineDays = Math.round(
+        bucket.rows.reduce((sum, r) => sum + r.timeline_days, 0) / count
+      );
+      const avgClarityScore = Math.round(
+        bucket.rows.reduce((sum, r) => sum + r.clarity_score, 0) / count
+      );
+      const zeroPhoneCount = bucket.rows.filter((r) => r.auth_mode === 'ghost_key').length;
+      const zeroPhoneSharePct = Math.round((zeroPhoneCount / count) * 100);
+
+      const modeCounts: Record<PaymentMode, number> = {
+        cash: 0,
+        installments: 0,
+        mortgage: 0,
+      };
+      for (const r of bucket.rows) {
+        modeCounts[r.payment_mode] += 1;
+      }
+      const dominantPaymentMode = (
+        Object.entries(modeCounts).sort((a, b) => b[1] - a[1])[0]?.[0] ?? 'installments'
+      ) as PaymentMode;
+
+      clusters.push({
+        market: bucket.market,
+        district: bucket.district,
+        unitType: bucket.unitType,
+        currency: bucket.currency,
+        activeBriefsCount: count,
+        goldCount,
+        silverCount,
+        explorerCount,
+        avgBudgetMin,
+        avgBudgetMax,
+        totalBuyingPower,
+        dominantPaymentMode,
+        avgTimelineDays,
+        avgClarityScore,
+        zeroPhoneSharePct,
+      });
+    }
+
+    return clusters.sort((a, b) => b.totalBuyingPower - a.totalBuyingPower);
   }
 
   function getIdempotencyKey(key: string): {
@@ -1577,6 +2135,8 @@ export function createCoreDb(dbPath: string) {
     generateUniqueBlindBuyerId,
     createBuyer,
     getBuyer,
+    findBuyerByReferralCode,
+    countReferralsByCode,
     listBuyers,
     updateBuyer,
     createBrief,
@@ -1592,8 +2152,18 @@ export function createCoreDb(dbPath: string) {
     adjustBrokerStats,
     setBrokerSuspended,
     createProposal,
+    getProposal,
+    updateProposalStatus,
     listProposalsByBrief,
     listProposalsByBroker,
+    getBrokerSubscription,
+    upsertBrokerSubscription,
+    listCertificatesByBroker,
+    listCommissionAdvancesByBroker,
+    createCommissionAdvance,
+    listDeveloperInventory,
+    createDeveloperInventoryItem,
+    getDeveloperDemandHeatmap,
     createSession,
     getSession,
     findOpenSession,

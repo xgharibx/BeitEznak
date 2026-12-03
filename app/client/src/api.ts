@@ -1,13 +1,20 @@
 import type {
   AuthMeResponse,
   Broker,
+  BrokerBillingResponse,
   BrokerFeedResponse,
+  BrokerPlanKey,
+  BrokerSubscription,
   BrokerTier,
   BurnSessionResponse,
   BuyerProfile,
+  BuyerReferralResponse,
   BuyerWorkspaceResponse,
+  CommissionAdvance,
   ConciergeParseResponse,
   CreateBriefResponse,
+  DeveloperHeatmapResponse,
+  DeveloperInventoryItem,
   DoubleBlindReview,
   HealthResponse,
   IntentTier,
@@ -122,8 +129,62 @@ export const api = {
     );
   },
 
-  demoBuyerLogin(market: Market): Promise<AuthMeResponse & { buyer: BuyerProfile }> {
+  ghostMintBuyer(body: {
+    market: Market;
+    quietHours?: { start: string; end: string };
+    referralCode?: string;
+  }): Promise<
+    AuthMeResponse & {
+      buyer: BuyerProfile;
+      recoveryKey: string;
+      zeroPhoneGuarantee: boolean;
+      isNew: boolean;
+    }
+  > {
+    return request<
+      AuthMeResponse & {
+        buyer: BuyerProfile;
+        recoveryKey: string;
+        zeroPhoneGuarantee: boolean;
+        isNew: boolean;
+      }
+    >('/api/auth/buyer/ghost-mint', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  },
+
+  ghostLoginBuyer(body: {
+    recoveryKey: string;
+  }): Promise<AuthMeResponse & { buyer: BuyerProfile; zeroPhoneGuarantee: boolean }> {
+    return request<AuthMeResponse & { buyer: BuyerProfile; zeroPhoneGuarantee: boolean }>(
+      '/api/auth/buyer/ghost-login',
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      },
+    );
+  },
+
+  demoBuyerLogin(
+    market: Market,
+    mode?: 'phone' | 'ghost',
+  ): Promise<AuthMeResponse & { buyer: BuyerProfile }> {
     return request<AuthMeResponse & { buyer: BuyerProfile }>('/api/auth/buyer/demo', {
+      method: 'POST',
+      body: JSON.stringify({ market, ...(mode ? { mode } : {}) }),
+    });
+  },
+
+  developerLogin(body: { partnerCode: string }): Promise<AuthMeResponse> {
+    return request<AuthMeResponse>('/api/auth/developer/login', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  },
+
+  demoDeveloperLogin(market: Market): Promise<AuthMeResponse> {
+    return request<AuthMeResponse>('/api/auth/developer/demo', {
       method: 'POST',
       body: JSON.stringify({ market }),
     });
@@ -438,5 +499,131 @@ export const api = {
         body: JSON.stringify(body),
       },
     );
+  },
+
+  // Phase 2: Buyer Privacy, Optional Phone Linking, Referrals & Proposal Decisions
+  updateBuyerPrivacy(
+    blindBuyerId: string,
+    body: { pausedHunt?: boolean; quietHours?: { start: string; end: string } },
+  ): Promise<{ buyer: BuyerProfile }> {
+    return request<{ buyer: BuyerProfile }>(
+      `/api/buyers/${encodeURIComponent(blindBuyerId)}/privacy`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(body),
+      },
+    );
+  },
+
+  linkBuyerPhone(
+    blindBuyerId: string,
+    body: { phone: string },
+  ): Promise<{ buyer: BuyerProfile; carrierPstnReady: boolean }> {
+    return request<{ buyer: BuyerProfile; carrierPstnReady: boolean }>(
+      `/api/buyers/${encodeURIComponent(blindBuyerId)}/link-phone`,
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      },
+    );
+  },
+
+  getBuyerReferrals(blindBuyerId: string): Promise<BuyerReferralResponse> {
+    return request<BuyerReferralResponse>(
+      `/api/buyers/${encodeURIComponent(blindBuyerId)}/referrals`,
+    );
+  },
+
+  redeemBuyerReferral(
+    blindBuyerId: string,
+    body: { code: string },
+  ): Promise<{ buyer: BuyerProfile; bonusCredit: string }> {
+    return request<{ buyer: BuyerProfile; bonusCredit: string }>(
+      `/api/buyers/${encodeURIComponent(blindBuyerId)}/referrals/redeem`,
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      },
+    );
+  },
+
+  decideProposal(
+    proposalId: string,
+    body: { decision: 'shortlisted' | 'rejected'; burnSessionIfOpen?: boolean },
+  ): Promise<{ proposal: Proposal; burnedSessionId: string | null }> {
+    return request<{ proposal: Proposal; burnedSessionId: string | null }>(
+      `/api/proposals/${encodeURIComponent(proposalId)}/decision`,
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      },
+    );
+  },
+
+  // Phase 2: Broker Compliance SaaS Billing & 48h Commission Advance Wallet
+  getBrokerBilling(brokerId: string): Promise<BrokerBillingResponse> {
+    return request<BrokerBillingResponse>(
+      `/api/brokers/${encodeURIComponent(brokerId)}/billing`,
+    );
+  },
+
+  updateBrokerPlan(
+    brokerId: string,
+    body: { planKey: BrokerPlanKey },
+  ): Promise<{ subscription: BrokerSubscription }> {
+    return request<{ subscription: BrokerSubscription }>(
+      `/api/brokers/${encodeURIComponent(brokerId)}/billing/plan`,
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      },
+    );
+  },
+
+  requestCommissionAdvance(
+    brokerId: string,
+    certId: string,
+  ): Promise<{ advance: CommissionAdvance }> {
+    return request<{ advance: CommissionAdvance }>(
+      `/api/brokers/${encodeURIComponent(brokerId)}/payouts/${encodeURIComponent(certId)}/advance`,
+      {
+        method: 'POST',
+        body: JSON.stringify({}),
+      },
+    );
+  },
+
+  // Phase 2: Zero-PII Developer Demand Intelligence Heatmap & Primary Inventory
+  getDeveloperHeatmap(market: Market | 'all' = 'all'): Promise<DeveloperHeatmapResponse> {
+    return request<DeveloperHeatmapResponse>(
+      `/api/developer/demand-heatmap?market=${encodeURIComponent(market)}`,
+    );
+  },
+
+  getDeveloperInventory(
+    market: Market | 'all' = 'all',
+  ): Promise<{ inventory: DeveloperInventoryItem[] }> {
+    return request<{ inventory: DeveloperInventoryItem[] }>(
+      `/api/developer/inventory?market=${encodeURIComponent(market)}`,
+    );
+  },
+
+  publishDeveloperInventory(body: {
+    developerName: string;
+    projectName: string;
+    market: Market;
+    district: string;
+    unitType: string;
+    areaSqm: number;
+    officialPrice: number;
+    minDownPaymentPct: number;
+    maxInstallmentYears: number;
+    deliveryYear: number;
+    unitsAvailable: number;
+  }): Promise<{ item: DeveloperInventoryItem }> {
+    return request<{ item: DeveloperInventoryItem }>('/api/developer/inventory', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
   },
 };

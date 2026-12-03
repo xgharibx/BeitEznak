@@ -53,6 +53,13 @@ export interface VaultDb {
   }): { blindBuyerId: string; phoneHashPrefix: string; ttlExpiresAt: string };
   findBlindBuyerIdByPhoneHash(rawPhone: string): string | null;
   hasIdentity(blindBuyerId: string): boolean;
+  storeGhostCredential(params: {
+    blindBuyerId: string;
+    recoveryKey: string;
+  }): { blindBuyerId: string; keyHashPrefix: string };
+  findBlindBuyerIdByGhostKey(recoveryKey: string): string | null;
+  hasGhostCredential(blindBuyerId: string): boolean;
+  countGhostCredentials(): number;
   allocateProxyRoute(params: {
     sessionId: string;
     blindBuyerId: string;
@@ -151,6 +158,16 @@ export function createVaultDb(dbPath: string, vaultCrypto: VaultCrypto): VaultDb
       statutory_retention_until TEXT NOT NULL,
       created_at TEXT NOT NULL
     );
+
+    -- ZERO-PHONE GHOST CREDENTIALS: Stores ONLY salted HMAC-SHA256 hash of recovery key (ZERO phone/email/name!)
+    CREATE TABLE IF NOT EXISTS vault_ghost_credentials (
+      blind_buyer_id TEXT PRIMARY KEY,
+      recovery_key_hash TEXT NOT NULL UNIQUE,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_vault_ghost_key_hash
+      ON vault_ghost_credentials(recovery_key_hash);
   `);
 
   function storeEncryptedIdentity(params: {
@@ -190,6 +207,41 @@ export function createVaultDb(dbPath: string, vaultCrypto: VaultCrypto): VaultDb
       .prepare('SELECT 1 AS found FROM vault_identities WHERE blind_buyer_id = ? LIMIT 1')
       .get(blindBuyerId) as { found: number } | undefined;
     return Boolean(row?.found);
+  }
+
+  function storeGhostCredential(params: { blindBuyerId: string; recoveryKey: string }) {
+    const createdAt = new Date().toISOString();
+    const keyHash = vaultCrypto.hashGhostRecoveryKey(params.recoveryKey);
+    db.prepare(`
+      INSERT OR REPLACE INTO vault_ghost_credentials (
+        blind_buyer_id, recovery_key_hash, created_at
+      ) VALUES (?, ?, ?)
+    `).run(params.blindBuyerId, keyHash, createdAt);
+    return {
+      blindBuyerId: params.blindBuyerId,
+      keyHashPrefix: `${keyHash.slice(0, 12)}...`,
+    };
+  }
+
+  function findBlindBuyerIdByGhostKey(recoveryKey: string): string | null {
+    const keyHash = vaultCrypto.hashGhostRecoveryKey(recoveryKey);
+    const row = db
+      .prepare('SELECT blind_buyer_id FROM vault_ghost_credentials WHERE recovery_key_hash = ? LIMIT 1')
+      .get(keyHash) as { blind_buyer_id: string } | undefined;
+    return row?.blind_buyer_id ?? null;
+  }
+
+  function hasGhostCredential(blindBuyerId: string): boolean {
+    const row = db
+      .prepare('SELECT 1 AS found FROM vault_ghost_credentials WHERE blind_buyer_id = ? LIMIT 1')
+      .get(blindBuyerId) as { found: number } | undefined;
+    return Boolean(row?.found);
+  }
+
+  function countGhostCredentials(): number {
+    return Number(
+      (db.prepare('SELECT COUNT(*) AS cnt FROM vault_ghost_credentials').get() as { cnt: number }).cnt
+    );
   }
 
   function allocateProxyRoute(params: {
@@ -460,6 +512,10 @@ export function createVaultDb(dbPath: string, vaultCrypto: VaultCrypto): VaultDb
     storeEncryptedIdentity,
     findBlindBuyerIdByPhoneHash,
     hasIdentity,
+    storeGhostCredential,
+    findBlindBuyerIdByGhostKey,
+    hasGhostCredential,
+    countGhostCredentials,
     allocateProxyRoute,
     getActiveProxyRoute,
     burnProxyRoute,

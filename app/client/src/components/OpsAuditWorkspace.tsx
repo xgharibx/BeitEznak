@@ -412,6 +412,57 @@ export function OpsAuditWorkspace({
         </div>
       )}
 
+      {/* Phase 2 Executive Marketplace Liquidity & Unit Economics Strip */}
+      {overview?.metrics && (
+        <section
+          aria-label="Executive Phase 2 marketplace metrics"
+          className="grid grid-cols-2 gap-3.5 lg:grid-cols-4"
+        >
+          <div className="ios-card rounded-[22px] p-4 sm:p-5">
+            <div className="text-[11px] font-medium text-[#686C74]">Zero-Phone Ghost Adoption</div>
+            <div className="mt-1.5 text-2xl font-semibold tabular-nums text-[#0B6E4B]">
+              {String(overview.metrics.zeroPhoneAdoptionPct ?? 0)}%
+            </div>
+            <div className="mt-1 text-[11px] text-[#686C74] tabular-nums">
+              {String(overview.metrics.zeroPhoneBuyers ?? 0)} Ghost Passes ·{' '}
+              {String(overview.metrics.vaultGhostCredentialsCount ?? 0)} Vault Key Hashes
+            </div>
+          </div>
+
+          <div className="ios-card rounded-[22px] p-4 sm:p-5">
+            <div className="text-[11px] font-medium text-[#686C74]">Broker Compliance SaaS MRR</div>
+            <div className="mt-1.5 text-2xl font-semibold tabular-nums text-[#141517]">
+              EGP {Number(overview.metrics.brokerSaasMrrEgp ?? 0).toLocaleString('en-US')}
+            </div>
+            <div className="mt-1 text-[11px] text-[#686C74] tabular-nums">
+              + AED {Number(overview.metrics.brokerSaasMrrAed ?? 0).toLocaleString('en-US')}/mo
+            </div>
+          </div>
+
+          <div className="ios-card rounded-[22px] p-4 sm:p-5">
+            <div className="text-[11px] font-medium text-[#686C74]">Brief-to-Match Liquidity</div>
+            <div className="mt-1.5 text-2xl font-semibold tabular-nums text-[#141517]">
+              {String(overview.metrics.briefToMatchRatePct ?? 100)}%
+            </div>
+            <div className="mt-1 text-[11px] text-[#686C74] tabular-nums">
+              Viewing Show-Up: {String(overview.metrics.viewingCompletionRatePct ?? 100)}%
+            </div>
+          </div>
+
+          <div className="ios-card rounded-[22px] p-4 sm:p-5">
+            <div className="text-[11px] font-medium text-[#686C74]">
+              Developer Oracle &amp; Referrals
+            </div>
+            <div className="mt-1.5 text-2xl font-semibold tabular-nums text-[#141517]">
+              {String(overview.metrics.developerListingsCount ?? 0)} Units
+            </div>
+            <div className="mt-1 text-[11px] text-[#686C74] tabular-nums">
+              {String(overview.metrics.referralsCompleted ?? 0)} Zero-PII Referrals Verified
+            </div>
+          </div>
+        </section>
+      )}
+
       {/* 6 Crisp Summary Metric Cards */}
       <section
         aria-label="Live audit summary counters"

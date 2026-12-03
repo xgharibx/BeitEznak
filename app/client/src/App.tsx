@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
 import {
   Briefcase,
+  Building2,
   Compass,
   Lock,
   LogOut,
@@ -11,9 +12,17 @@ import {
   WifiOff,
 } from 'lucide-react';
 import { api } from './api';
-import type { AuthMeResponse, Broker, BuyerProfile, HealthResponse, Market } from './types';
+import type {
+  AuthMeResponse,
+  Broker,
+  BuyerProfile,
+  DeveloperPartnerProfile,
+  HealthResponse,
+  Market,
+} from './types';
 import { BuyerWorkspace } from './components/BuyerWorkspace';
 import { BrokerWorkspace } from './components/BrokerWorkspace';
+import { DeveloperWorkspace } from './components/DeveloperWorkspace';
 import { OpsAuditWorkspace } from './components/OpsAuditWorkspace';
 import { PublicTrustWorkspace } from './components/PublicTrustWorkspace';
 import { LandingView } from './components/LandingView';
@@ -89,6 +98,11 @@ export function App() {
       if (broker.market === 'cairo' || broker.market === 'dubai') {
         setMarket(broker.market);
       }
+    } else if (nextAuth.role === 'developer' && nextAuth.profile) {
+      const dev = nextAuth.profile as DeveloperPartnerProfile;
+      if (dev.market === 'cairo' || dev.market === 'dubai') {
+        setMarket(dev.market);
+      }
     }
   }, []);
 
@@ -161,15 +175,23 @@ export function App() {
             badgeText: (auth.profile as Broker | null)?.name ?? auth.actorId ?? 'Advisor',
             badgeTone: 'bg-[#B68938]/12 text-[#8A631D] ring-[#B68938]/25',
           }
-        : auth.role === 'ops'
+        : auth.role === 'developer'
           ? {
-              label: 'Vault Audit',
-              mobileLabel: 'Vault',
-              icon: Lock,
-              badgeText: 'Compliance Ops',
-              badgeTone: 'bg-[#141517] text-white ring-[#141517]',
+              label: 'Demand Intelligence',
+              mobileLabel: 'Demand',
+              icon: Building2,
+              badgeText: (auth.profile as DeveloperPartnerProfile | null)?.name.split('—')[0]?.trim() || 'Developer',
+              badgeTone: 'bg-[#0E8A5F]/10 text-[#0B6E4B] ring-[#0E8A5F]/20',
             }
-          : null;
+          : auth.role === 'ops'
+            ? {
+                label: 'Vault Audit',
+                mobileLabel: 'Vault',
+                icon: Lock,
+                badgeText: 'Compliance Ops',
+                badgeTone: 'bg-[#141517] text-white ring-[#141517]',
+              }
+            : null;
 
   const roleNavItems = primaryRoleMeta
     ? [
@@ -434,6 +456,17 @@ export function App() {
                   />
                 )}
 
+                {auth.authenticated &&
+                  auth.role === 'developer' &&
+                  subView === 'primary' &&
+                  auth.profile && (
+                    <DeveloperWorkspace
+                      partner={auth.profile as DeveloperPartnerProfile}
+                      market={market}
+                      onDataMutated={handleDataMutated}
+                    />
+                  )}
+
                 {auth.authenticated && auth.role === 'ops' && subView === 'primary' && (
                   <OpsAuditWorkspace
                     market={market}
@@ -462,13 +495,22 @@ export function App() {
               <span>Zero phone exposure</span>
               <span>Encrypted Privacy Vault</span>
               {!auth.authenticated && (
-                <button
-                  type="button"
-                  onClick={() => openAuthSheet('ops')}
-                  className="font-medium text-[#4E525A] transition-colors hover:text-[#141517]"
-                >
-                  Compliance Portal
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() => openAuthSheet('developer')}
+                    className="font-medium text-[#4E525A] transition-colors hover:text-[#141517]"
+                  >
+                    Developer Portal
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openAuthSheet('ops')}
+                    className="font-medium text-[#4E525A] transition-colors hover:text-[#141517]"
+                  >
+                    Compliance Portal
+                  </button>
+                </>
               )}
             </div>
           </div>

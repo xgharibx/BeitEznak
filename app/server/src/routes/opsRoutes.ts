@@ -53,6 +53,7 @@ export function createOpsRoutes(deps: {
       metrics: {
         ...coreAudit.metrics,
         vaultIdentitiesCount: vaultAudit.identitiesCount,
+        vaultGhostCredentialsCount: deps.vaultDb.countGhostCredentials(),
         vaultActiveRoutesCount: vaultAudit.activeRoutesCount,
         vaultKycRecordsCount: vaultAudit.kycRecordsCount,
       },

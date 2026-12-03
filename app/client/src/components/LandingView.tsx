@@ -88,9 +88,9 @@ export function LandingView({
               Your home search, strictly with your permission.
             </h1>
             <p className="mt-4 max-w-xl text-sm leading-relaxed text-[#464A52] sm:text-base">
-              Share what you are looking for anonymously. Receive AI-audited offers from licensed
-              Cairo and Dubai advisors—and never give out your personal phone number until you
-              choose to close.
+              Enter with <strong>zero phone number</strong> via a cryptographic Ghost Pass—or seal
+              your mobile inside our AES-256-GCM Vault. Compare AI-audited offers from licensed
+              Cairo and Dubai advisors in complete silence.
             </p>
 
             {/* Primary Dual Role Gates */}
@@ -102,7 +102,7 @@ export function LandingView({
                 className="inline-flex items-center gap-2.5 rounded-full bg-[#141517] px-6 py-3.5 text-sm font-semibold text-white shadow-ios-md transition-all hover:bg-[#23252A]"
               >
                 <Shield className="h-4 w-4 text-[#34D399]" />
-                <span>Enter as Private Buyer</span>
+                <span>Enter Without Sharing Your Phone</span>
                 <ArrowRight className="h-4 w-4" />
               </motion.button>
 
@@ -213,23 +213,32 @@ export function LandingView({
         <PublicTrustWorkspace market={market} refreshSignal={refreshSignal} embedded />
       </section>
 
-      {/* DISCREET GOVERNANCE & COMPLIANCE PORTAL STRIP */}
+      {/* DISCREET INSTITUTIONAL & GOVERNANCE PORTALS STRIP */}
       <section className="flex flex-wrap items-center justify-between gap-4 rounded-[24px] bg-white/70 px-6 py-4 text-xs text-[#686C74] ring-1 ring-inset ring-black/[0.06]">
         <div className="flex items-center gap-2.5">
           <Lock className="h-4 w-4 text-[#0E8A5F]" />
           <span>
-            Strict Role-Based Access Control active — buyers, advisors, and vault officers operate
-            in cryptographically isolated workspaces.
+            Strict Role-Based Access Control active — buyers, advisors, developers, and vault
+            officers operate in isolated workspaces.
           </span>
         </div>
-        <button
-          type="button"
-          onClick={() => onOpenAuth('ops')}
-          className="inline-flex items-center gap-1.5 rounded-full bg-[#F4F2ED] px-3.5 py-1.5 font-semibold text-[#141517] ring-1 ring-inset ring-black/[0.07] transition-colors hover:bg-white"
-        >
-          <Lock className="h-3 w-3 text-[#686C74]" />
-          Compliance &amp; Vault Portal
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => onOpenAuth('developer')}
+            className="inline-flex items-center gap-1.5 rounded-full bg-[#F4F2ED] px-3.5 py-1.5 font-semibold text-[#141517] ring-1 ring-inset ring-black/[0.07] transition-colors hover:bg-white"
+          >
+            Developer Intelligence Portal
+          </button>
+          <button
+            type="button"
+            onClick={() => onOpenAuth('ops')}
+            className="inline-flex items-center gap-1.5 rounded-full bg-[#F4F2ED] px-3.5 py-1.5 font-semibold text-[#141517] ring-1 ring-inset ring-black/[0.07] transition-colors hover:bg-white"
+          >
+            <Lock className="h-3 w-3 text-[#686C74]" />
+            Compliance &amp; Vault Portal
+          </button>
+        </div>
       </section>
     </div>
   );

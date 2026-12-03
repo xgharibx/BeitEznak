@@ -384,10 +384,28 @@ export function createSessionRoutes(deps: {
       return;
     }
 
-    // Enforce Buyer Quiet Hours for incoming broker calls
+    // Enforce Buyer Pause Hunt (Ghost Mode) & Quiet Hours for incoming broker calls
     // simulatedHour override is strictly disallowed in production
+    const buyer = deps.coreDb.getBuyer(session.blindBuyerId);
     if (body.callerRole === 'broker') {
-      const buyer = deps.coreDb.getBuyer(session.blindBuyerId);
+      if (buyer?.pausedHunt) {
+        deps.coreDb.logComplianceEvent({
+          eventType: 'quiet_hours_blocked',
+          severity: 'medium',
+          market,
+          brokerId: session.brokerId,
+          sessionId: session.id,
+          blindBuyerId: session.blindBuyerId,
+          summary: `Blocked broker call while buyer had Pause Hunt (Ghost Mode) active in ${session.id}.`,
+        });
+        res.status(403).json({
+          connected: false,
+          error: 'Buyer has enabled Pause Hunt (Ghost Mode). All advisor calls are paused until resumed.',
+          code: 'BUYER_PAUSED_HUNT',
+        });
+        return;
+      }
+
       const allowSimulatedHour = process.env.NODE_ENV !== 'production';
       const currentHour =
         allowSimulatedHour && typeof body.simulatedHour === 'number'
@@ -414,14 +432,20 @@ export function createSessionRoutes(deps: {
     }
 
     const latencyMs = Math.max(1, Math.round((performance.now() - t0) * 100) / 100);
-    const whisper =
-      body.callerRole === 'broker'
-        ? `VEIL Masked Call — Connecting ${session.brokerName} to Blind Buyer ${session.blindBuyerId} via ${activeRoute.proxyDid}. Buyer phone remains encrypted in Vault.`
-        : `VEIL Masked Call — Connecting Blind Buyer ${session.blindBuyerId} to ${session.brokerName} via ${activeRoute.proxyDid}. Your real number is hidden.`;
+    const isZeroPhoneBuyer = buyer?.authMode === 'ghost_key';
+    const channelMode = isZeroPhoneBuyer ? 'in_app_webrtc' : 'carrier_pstn_masked';
+    const whisper = isZeroPhoneBuyer
+      ? body.callerRole === 'broker'
+        ? `BeitEznak Zero-Phone WebRTC Audio — Connecting ${session.brokerName} to Ghost Buyer ${session.blindBuyerId}. Zero phone number on file.`
+        : `BeitEznak Zero-Phone WebRTC Audio — In-app encrypted voice relay to ${session.brokerName}. No phone number required.`
+      : body.callerRole === 'broker'
+        ? `BeitEznak Masked Call — Connecting ${session.brokerName} to Blind Buyer ${session.blindBuyerId} via ${activeRoute.proxyDid}. Buyer phone remains encrypted in Vault.`
+        : `BeitEznak Masked Call — Connecting Blind Buyer ${session.blindBuyerId} to ${session.brokerName} via ${activeRoute.proxyDid}. Your real number is hidden.`;
 
     res.json({
       connected: true,
-      proxyDid: activeRoute.proxyDid,
+      proxyDid: isZeroPhoneBuyer ? 'IN-APP WEBRTC (ZERO-PHONE)' : activeRoute.proxyDid,
+      channelMode,
       whisper,
       latencyMs,
     });

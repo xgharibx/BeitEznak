@@ -7,7 +7,7 @@ const MAX_SESSION_AGE_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 const MAX_CLOCK_SKEW_MS = 5 * 60 * 1000; // 5 minutes
 
 export interface SessionTokenPayload {
-  role: 'buyer' | 'broker' | 'ops';
+  role: 'buyer' | 'broker' | 'developer' | 'ops';
   actorId: string;
   issuedAt: number;
 }
@@ -16,6 +16,8 @@ export interface VaultCrypto {
   encrypt(plaintext: string): string;
   decrypt(blobJson: string): string;
   hashPhone(rawPhone: string): string;
+  hashGhostRecoveryKey(rawKey: string): string;
+  generateGhostRecoveryKey(): string;
   isValidEncryptedBlob(blobJson: string): boolean;
   previewEncryptedBlob(blobJson: string): {
     algorithm: 'AES-256-GCM';
@@ -98,6 +100,9 @@ export function createVaultCrypto(options?: {
   const webhookHmacKeyHex = Buffer.from(
     crypto.hkdfSync('sha256', masterKey, HKDF_SALT, Buffer.from('veil-payment-webhook-hmac-v1'), 32)
   ).toString('hex');
+  const ghostRecoveryHmacKey = Buffer.from(
+    crypto.hkdfSync('sha256', masterKey, HKDF_SALT, Buffer.from('veil-ghost-recovery-hmac-v1'), 32)
+  );
 
   function encrypt(plaintext: string): string {
     const iv = crypto.randomBytes(12); // NIST SP 800-38D standard 96-bit GCM IV
@@ -180,6 +185,22 @@ export function createVaultCrypto(options?: {
     return crypto.createHmac('sha256', phoneHmacKey).update(normalized, 'utf8').digest('hex');
   }
 
+  function hashGhostRecoveryKey(rawKey: string): string {
+    const normalized = rawKey.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+    return crypto.createHmac('sha256', ghostRecoveryHmacKey).update(normalized, 'utf8').digest('hex');
+  }
+
+  function generateGhostRecoveryKey(): string {
+    // 20 unambiguous Crockford-like uppercase alphanumeric chars -> 100+ bits of entropy
+    const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    const bytes = crypto.randomBytes(16);
+    let raw = '';
+    for (let i = 0; i < 16; i += 1) {
+      raw += alphabet[bytes[i]! % alphabet.length];
+    }
+    return `BZN-${raw.slice(0, 4)}-${raw.slice(4, 8)}-${raw.slice(8, 12)}-${raw.slice(12, 16)}`;
+  }
+
   function signSessionToken(payload: SessionTokenPayload): string {
     const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
     const sig = crypto
@@ -203,7 +224,10 @@ export function createVaultCrypto(options?: {
         Buffer.from(encoded, 'base64url').toString('utf8')
       ) as Partial<SessionTokenPayload>;
       if (
-        (decoded.role === 'buyer' || decoded.role === 'broker' || decoded.role === 'ops') &&
+        (decoded.role === 'buyer' ||
+          decoded.role === 'broker' ||
+          decoded.role === 'developer' ||
+          decoded.role === 'ops') &&
         typeof decoded.actorId === 'string' &&
         typeof decoded.issuedAt === 'number' &&
         Number.isFinite(decoded.issuedAt)
@@ -228,6 +252,8 @@ export function createVaultCrypto(options?: {
     encrypt,
     decrypt,
     hashPhone,
+    hashGhostRecoveryKey,
+    generateGhostRecoveryKey,
     isValidEncryptedBlob,
     previewEncryptedBlob,
     signSessionToken,

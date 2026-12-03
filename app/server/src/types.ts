@@ -4,6 +4,8 @@ export type BrokerTier = 'standard' | 'pro' | 'elite';
 export type Currency = 'EGP' | 'AED';
 export type PaymentMode = 'cash' | 'installments' | 'mortgage';
 export type LicenseAuthority = 'GOEIC' | 'DLD_RERA' | 'REGA_FAL';
+export type BuyerAuthMode = 'ghost_key' | 'vault_phone';
+export type BrokerPlanKey = 'standard' | 'pro_compliance' | 'elite_desk';
 
 export interface BuyerProfile {
   blindBuyerId: string; // e.g. "BUY-4821"
@@ -16,7 +18,73 @@ export interface BuyerProfile {
   financialBadge: string | null; // e.g. "Budget Band Verified: EGP 12M-16M"
   quietHours: { start: string; end: string };
   ghostMode: boolean;
+  authMode?: BuyerAuthMode;
+  pausedHunt?: boolean;
+  referralCode?: string;
+  referredByCode?: string | null;
+  referralBonusCredit?: string | null;
   createdAt: string;
+}
+
+export interface BrokerSubscription {
+  brokerId: string;
+  planKey: BrokerPlanKey;
+  planLabel: string;
+  monthlyFee: number;
+  currency: Currency;
+  maskedMinutesIncluded: number;
+  status: 'active';
+  updatedAt: string;
+}
+
+export interface CommissionAdvance {
+  id: string;
+  certId: string;
+  brokerId: string;
+  market: Market;
+  currency: Currency;
+  grossBrokerPayout: number;
+  advancePct: number;
+  advanceAmount: number;
+  factoringFeeAmount: number;
+  netDisbursementAmount: number;
+  status: 'approved_48h';
+  requestedAt: string;
+}
+
+export interface DeveloperInventoryItem {
+  id: string;
+  developerName: string;
+  projectName: string;
+  market: Market;
+  district: string;
+  unitType: string;
+  areaSqm: number;
+  officialPrice: number;
+  currency: Currency;
+  minDownPaymentPct: number;
+  maxInstallmentYears: number;
+  deliveryYear: number;
+  unitsAvailable: number;
+  verifiedAt: string;
+}
+
+export interface DemandHeatmapCluster {
+  market: Market;
+  district: string;
+  unitType: string;
+  currency: Currency;
+  activeBriefsCount: number;
+  goldCount: number;
+  silverCount: number;
+  explorerCount: number;
+  avgBudgetMin: number;
+  avgBudgetMax: number;
+  totalBuyingPower: number;
+  dominantPaymentMode: PaymentMode;
+  avgTimelineDays: number;
+  avgClarityScore: number;
+  zeroPhoneSharePct: number;
 }
 
 export interface DemandBrief {

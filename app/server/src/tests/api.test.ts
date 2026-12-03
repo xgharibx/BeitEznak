@@ -1833,4 +1833,359 @@ describe('Project VEIL Phase-1 MVP Backend — Full Split-Brain, AI Agents & Lif
       403
     );
   });
+
+  it('18. Zero-Phone Ghost Pass Auth (No Phone Ever Stored), In-App WebRTC Audio & Pause Hunt', async () => {
+    // Mint Zero-Phone Ghost Pass with optional referral code from Dubai buyer BUY-7104
+    const mint = await api<{
+      authenticated: boolean;
+      role: string;
+      buyer: { blindBuyerId: string; authMode: string; trustScore: number; referralBonusCredit: string | null };
+      recoveryKey: string;
+      zeroPhoneGuarantee: boolean;
+    }>('POST', '/api/auth/buyer/ghost-mint', {
+      market: 'dubai',
+      quietHours: { start: '22:00', end: '09:00' },
+      referralCode: 'IZN-7104',
+    });
+    assert.equal(mint.status, 201);
+    assert.equal(mint.body.authenticated, true);
+    assert.equal(mint.body.role, 'buyer');
+    assert.equal(mint.body.zeroPhoneGuarantee, true);
+    assert.equal(mint.body.buyer.authMode, 'ghost_key');
+    assert.match(mint.body.recoveryKey, /^BZN-[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}$/);
+    assert.match(mint.body.buyer.referralBonusCredit ?? '', /AED 1,500/);
+
+    const ghostBuyerId = mint.body.buyer.blindBuyerId;
+    const recoveryKey = mint.body.recoveryKey;
+    let ghostCookie = cookieFrom(mint);
+
+    // Strictly ZERO phone record in vault_identities & ZERO plaintext recoveryKey on disk
+    assert.equal(instance.vaultDb.hasIdentity(ghostBuyerId), false);
+    assert.equal(instance.vaultDb.hasGhostCredential(ghostBuyerId), true);
+    assert.equal(fs.readFileSync(coreDbPath).includes(Buffer.from(recoveryKey)), false);
+    assert.equal(fs.readFileSync(vaultDbPath).includes(Buffer.from(recoveryKey)), false);
+
+    // Wrong recovery key rejected -> 401
+    const badGhost = await api<{ code: string }>('POST', '/api/auth/buyer/ghost-login', {
+      recoveryKey: 'BZN-AAAA-BBBB-CCCC-DDDD',
+    });
+    assert.equal(badGhost.status, 401);
+    assert.equal(badGhost.body.code, 'INVALID_GHOST_KEY');
+
+    // Valid recovery key signs back in cleanly with zero phone required
+    const ghostLogin = await api<{ authenticated: boolean; actorId: string; zeroPhoneGuarantee: boolean }>(
+      'POST',
+      '/api/auth/buyer/ghost-login',
+      { recoveryKey }
+    );
+    assert.equal(ghostLogin.status, 200);
+    assert.equal(ghostLogin.body.actorId, ghostBuyerId);
+    assert.equal(ghostLogin.body.zeroPhoneGuarantee, true);
+    ghostCookie = cookieFrom(ghostLogin);
+
+    // Ghost buyer publishes a Dubai brief and opens a session with Layla (BRK-DXB-01)
+    const ghostBrief = await api<{ brief: { id: string } }>(
+      'POST',
+      `/api/buyers/${ghostBuyerId}/briefs`,
+      {
+        district: 'Dubai Hills',
+        unitType: '2BR Apartment',
+        budgetMin: 2_600_000,
+        budgetMax: 3_400_000,
+        paymentMode: 'cash',
+        downPayment: 3_000_000,
+        timelineDays: 45,
+        notes: 'Zero-phone ghost buyer brief in Dubai Hills',
+      },
+      { Cookie: ghostCookie }
+    );
+    assert.equal(ghostBrief.status, 201);
+
+    const ghostSession = await api<{ session: { id: string } }>(
+      'POST',
+      '/api/sessions',
+      { briefId: ghostBrief.body.brief.id, brokerId: 'BRK-DXB-01' },
+      { Cookie: ghostCookie }
+    );
+    assert.equal(ghostSession.status, 201);
+    const ghostSessionId = ghostSession.body.session.id;
+
+    // Voice call connects via Zero-Phone In-App WebRTC Audio Relay!
+    const webrtcCall = await api<{ connected: boolean; channelMode: string; proxyDid: string }>(
+      'POST',
+      `/api/sessions/${ghostSessionId}/call`,
+      { callerRole: 'buyer' },
+      { Cookie: ghostCookie }
+    );
+    assert.equal(webrtcCall.status, 200);
+    assert.equal(webrtcCall.body.connected, true);
+    assert.equal(webrtcCall.body.channelMode, 'in_app_webrtc');
+    assert.match(webrtcCall.body.proxyDid, /WEBRTC/i);
+
+    // Pause Hunt (Ghost Mode) silences incoming broker calls with 403 BUYER_PAUSED_HUNT
+    const pauseRes = await api<{ buyer: { pausedHunt: boolean } }>(
+      'PATCH',
+      `/api/buyers/${ghostBuyerId}/privacy`,
+      { pausedHunt: true, quietHours: { start: '21:00', end: '10:00' } },
+      { Cookie: ghostCookie }
+    );
+    assert.equal(pauseRes.status, 200);
+    assert.equal(pauseRes.body.buyer.pausedHunt, true);
+
+    const dubaiBrokerCookie = await loginBrokerLicense('RERA-48219');
+    const pausedCall = await api<{ code: string }>(
+      'POST',
+      `/api/sessions/${ghostSessionId}/call`,
+      { callerRole: 'broker', simulatedHour: 14 },
+      { Cookie: dubaiBrokerCookie }
+    );
+    assert.equal(pausedCall.status, 403);
+    assert.equal(pausedCall.body.code, 'BUYER_PAUSED_HUNT');
+
+    // Resume Hunt -> broker WebRTC call connects cleanly again
+    await api('PATCH', `/api/buyers/${ghostBuyerId}/privacy`, { pausedHunt: false }, { Cookie: ghostCookie });
+    const resumedCall = await api<{ connected: boolean; channelMode: string }>(
+      'POST',
+      `/api/sessions/${ghostSessionId}/call`,
+      { callerRole: 'broker', simulatedHour: 14 },
+      { Cookie: dubaiBrokerCookie }
+    );
+    assert.equal(resumedCall.status, 200);
+    assert.equal(resumedCall.body.channelMode, 'in_app_webrtc');
+
+    // Optional phone linking upgrades Ghost Pass to Vault-Encrypted PSTN without losing history
+    const linkRes = await api<{ buyer: { authMode: string }; carrierPstnReady: boolean }>(
+      'POST',
+      `/api/buyers/${ghostBuyerId}/link-phone`,
+      { phone: '+971504448822' },
+      { Cookie: ghostCookie }
+    );
+    assert.equal(linkRes.status, 200);
+    assert.equal(linkRes.body.buyer.authMode, 'vault_phone');
+    assert.equal(linkRes.body.carrierPstnReady, true);
+    assert.equal(instance.vaultDb.hasIdentity(ghostBuyerId), true);
+  });
+
+  it('19. Viral Zero-PII Referrals & Side-by-Side Proposal Shortlist / Polite Dismiss Auto-Burn', async () => {
+    const cairoBuyerCookie = await loginBuyerDemo('cairo'); // BUY-4821
+    const dubaiBuyerCookie = await loginBuyerDemo('dubai'); // BUY-7104
+
+    // Fetch referral summary for BUY-4821 (already referred seeded Ghost buyer BUY-9052!)
+    const refSummary = await api<{ referralCode: string; referralsCount: number }>(
+      'GET',
+      '/api/buyers/BUY-4821/referrals',
+      undefined,
+      { Cookie: cairoBuyerCookie }
+    );
+    assert.equal(refSummary.status, 200);
+    assert.equal(refSummary.body.referralCode, 'IZN-4821');
+    assert.ok(refSummary.body.referralsCount >= 1);
+
+    // Self-referral rejected
+    const selfRef = await api<{ code: string }>(
+      'POST',
+      '/api/buyers/BUY-4821/referrals/redeem',
+      { code: 'IZN-4821' },
+      { Cookie: cairoBuyerCookie }
+    );
+    assert.equal(selfRef.status, 400);
+    assert.equal(selfRef.body.code, 'SELF_REFERRAL');
+
+    // BUY-4821 redeems Dubai buyer IZN-7104 -> succeeds once, second time -> 409 ALREADY_REFERRED
+    const validRef = await api<{ bonusCredit: string }>(
+      'POST',
+      '/api/buyers/BUY-4821/referrals/redeem',
+      { code: 'IZN-7104' },
+      { Cookie: cairoBuyerCookie }
+    );
+    assert.equal(validRef.status, 200);
+    assert.match(validRef.body.bonusCredit, /EGP 5,000/);
+
+    const dupRef = await api<{ code: string }>(
+      'POST',
+      '/api/buyers/BUY-4821/referrals/redeem',
+      { code: 'IZN-9052' },
+      { Cookie: cairoBuyerCookie }
+    );
+    assert.equal(dupRef.status, 409);
+    assert.equal(dupRef.body.code, 'ALREADY_REFERRED');
+
+    // Proposal Decision RBAC: Dubai buyer CANNOT shortlist Cairo buyer's proposal PROP-CAI-02
+    const forbiddenDecision = await api<{ code: string }>(
+      'POST',
+      '/api/proposals/PROP-CAI-02/decision',
+      { decision: 'shortlisted' },
+      { Cookie: dubaiBuyerCookie }
+    );
+    assert.equal(forbiddenDecision.status, 403);
+
+    // Owning buyer shortlists PROP-CAI-02, then politely dismisses PROP-DXB-02 on Dubai brief
+    const shortlistOk = await api<{ proposal: { status: string } }>(
+      'POST',
+      '/api/proposals/PROP-CAI-02/decision',
+      { decision: 'shortlisted' },
+      { Cookie: cairoBuyerCookie }
+    );
+    assert.equal(shortlistOk.status, 200);
+    assert.equal(shortlistOk.body.proposal.status, 'shortlisted');
+
+    // Open session with BRK-DXB-04 on BRF-DXB-7104, then dismiss PROP-DXB-02 with auto-burn!
+    const dxbSess = await api<{ session: { id: string } }>(
+      'POST',
+      '/api/sessions',
+      { briefId: 'BRF-DXB-7104', brokerId: 'BRK-DXB-04' },
+      { Cookie: dubaiBuyerCookie }
+    );
+    assert.equal(dxbSess.status, 201);
+
+    const dismissBurn = await api<{ proposal: { status: string }; burnedSessionId: string | null }>(
+      'POST',
+      '/api/proposals/PROP-DXB-02/decision',
+      { decision: 'rejected', burnSessionIfOpen: true },
+      { Cookie: dubaiBuyerCookie }
+    );
+    assert.equal(dismissBurn.status, 200);
+    assert.equal(dismissBurn.body.proposal.status, 'rejected');
+    assert.equal(dismissBurn.body.burnedSessionId, dxbSess.body.session.id);
+    assert.equal(instance.vaultDb.getActiveProxyRoute(dxbSess.body.session.id), null);
+  });
+
+  it('20. Broker Compliance SaaS Seat Subscriptions & 48-Hour Accelerated Commission Advance', async () => {
+    const cairoBrokerCookie = await loginBrokerLicense('GOEIC-2023-4102'); // BRK-CAI-01
+    const cairoBuyerCookie = await loginBuyerDemo('cairo');
+
+    // Buyer cannot view broker billing -> 403
+    assert.equal(
+      (await api('GET', '/api/brokers/BRK-CAI-01/billing', undefined, { Cookie: cairoBuyerCookie })).status,
+      403
+    );
+
+    const billing = await api<{
+      subscription: { planKey: string; monthlyFee: number; currency: string };
+      certificates: Array<{ certId: string; brokerPayoutAmount: number }>;
+      totals: { protectedGrossPayout: number; eligibleForAdvanceCount: number };
+    }>('GET', '/api/brokers/BRK-CAI-01/billing', undefined, { Cookie: cairoBrokerCookie });
+    assert.equal(billing.status, 200);
+    assert.equal(billing.body.subscription.planKey, 'elite_desk');
+    assert.equal(billing.body.subscription.monthlyFee, 8500);
+    assert.ok(billing.body.certificates.length >= 1, 'Expected closed Smart Reveal cert from Test 8');
+
+    // Switch plan to pro_compliance and back to elite_desk
+    const switchPlan = await api<{ subscription: { planKey: string; monthlyFee: number } }>(
+      'POST',
+      '/api/brokers/BRK-CAI-01/billing/plan',
+      { planKey: 'pro_compliance' },
+      { Cookie: cairoBrokerCookie }
+    );
+    assert.equal(switchPlan.status, 200);
+    assert.equal(switchPlan.body.subscription.planKey, 'pro_compliance');
+    assert.equal(switchPlan.body.subscription.monthlyFee, 3500);
+
+    // Request 48-hour commission advance on protected certificate
+    const certId = billing.body.certificates[0]!.certId;
+    const advRes = await api<{
+      advance: { certId: string; advancePct: number; netDisbursementAmount: number; status: string };
+    }>('POST', `/api/brokers/BRK-CAI-01/payouts/${certId}/advance`, {}, { Cookie: cairoBrokerCookie });
+    assert.equal(advRes.status, 201);
+    assert.equal(advRes.body.advance.certId, certId);
+    assert.equal(advRes.body.advance.advancePct, 70);
+    assert.equal(advRes.body.advance.status, 'approved_48h');
+    assert.ok(advRes.body.advance.netDisbursementAmount > 0);
+
+    // Duplicate advance on same cert -> 409
+    const dupAdv = await api<{ code: string }>(
+      'POST',
+      `/api/brokers/BRK-CAI-01/payouts/${certId}/advance`,
+      {},
+      { Cookie: cairoBrokerCookie }
+    );
+    assert.equal(dupAdv.status, 409);
+    assert.equal(dupAdv.body.code, 'ADVANCE_ALREADY_REQUESTED');
+  });
+
+  it('21. Zero-PII Developer Demand Intelligence Heatmap Portal, Primary Inventory & Executive Ops Metrics', async () => {
+    const cairoBuyerCookie = await loginBuyerDemo('cairo');
+    const cairoBrokerCookie = await loginBrokerLicense('GOEIC-2023-4102');
+    const opsCookie = await loginOpsDemo();
+
+    // Strict Developer RBAC: Public -> 401, Buyer -> 403, Broker -> 403
+    assert.equal((await api('GET', '/api/developer/demand-heatmap')).status, 401);
+    assert.equal((await api('GET', '/api/developer/demand-heatmap', undefined, { Cookie: cairoBuyerCookie })).status, 403);
+    assert.equal((await api('GET', '/api/developer/demand-heatmap', undefined, { Cookie: cairoBrokerCookie })).status, 403);
+
+    // Invalid partner code -> 401; Valid partner code -> 200 + developer cookie
+    assert.equal((await api('POST', '/api/auth/developer/login', { partnerCode: 'BAD-CODE' })).status, 401);
+
+    const devLogin = await api<{ authenticated: boolean; role: string; actorId: string }>(
+      'POST',
+      '/api/auth/developer/login',
+      { partnerCode: 'EMAAR-PARTNER-2026' }
+    );
+    assert.equal(devLogin.status, 200);
+    assert.equal(devLogin.body.role, 'developer');
+    const devCookie = cookieFrom(devLogin);
+
+    const devMe = await api<{ role: string; actorId: string }>('GET', '/api/auth/me', undefined, {
+      Cookie: devCookie,
+    });
+    assert.equal(devMe.status, 200);
+    assert.equal(devMe.body.role, 'developer');
+
+    // Developer heatmap returns rich aggregated demand clusters with ZERO buyer IDs or PII!
+    const heatmap = await api<{
+      zeroPiiVerified: boolean;
+      summary: { totalActiveBriefs: number; zeroPhoneAdoptionPct: number };
+      clusters: Array<{ district: string; totalBuyingPower: number }>;
+    }>('GET', '/api/developer/demand-heatmap?market=all', undefined, { Cookie: devCookie });
+    assert.equal(heatmap.status, 200);
+    assert.equal(heatmap.body.zeroPiiVerified, true);
+    assert.ok(heatmap.body.clusters.length >= 2);
+    const serializedHeatmap = JSON.stringify(heatmap.body);
+    assert.equal(serializedHeatmap.includes('BUY-'), false, 'Heatmap MUST NEVER contain blindBuyerIds');
+    assert.equal(serializedHeatmap.includes('+2010'), false);
+    assert.equal(serializedHeatmap.includes('+9715'), false);
+
+    // Developer cannot access buyer sanctuary or ops vault
+    assert.equal((await api('GET', '/api/buyers/BUY-4821', undefined, { Cookie: devCookie })).status, 403);
+    assert.equal((await api('GET', '/api/ops/overview', undefined, { Cookie: devCookie })).status, 403);
+
+    // Publish verified primary inventory release
+    const newInv = await api<{ item: { id: string; projectName: string } }>(
+      'POST',
+      '/api/developer/inventory',
+      {
+        developerName: 'Emaar Properties',
+        projectName: 'Dubai Hills Golf Point',
+        market: 'dubai',
+        district: 'Dubai Hills',
+        unitType: '2BR Apartment',
+        areaSqm: 126,
+        officialPrice: 2_980_000,
+        minDownPaymentPct: 10,
+        maxInstallmentYears: 5,
+        deliveryYear: 2028,
+        unitsAvailable: 12,
+      },
+      { Cookie: devCookie }
+    );
+    assert.equal(newInv.status, 201);
+    assert.match(newInv.body.item.id, /^INV-DXB-/);
+
+    // Ops Overview reports Executive Phase 2 Unit Economics & Zero-Phone Adoption metrics
+    const opsCheck = await api<{
+      splitBrainVerified: boolean;
+      metrics: {
+        zeroPhoneBuyers: number;
+        vaultGhostCredentialsCount: number;
+        brokerSaasMrrEgp: number;
+        developerListingsCount: number;
+      };
+    }>('GET', '/api/ops/overview', undefined, { Cookie: opsCookie });
+    assert.equal(opsCheck.status, 200);
+    assert.equal(opsCheck.body.splitBrainVerified, true);
+    assert.ok(opsCheck.body.metrics.zeroPhoneBuyers >= 1);
+    assert.ok(opsCheck.body.metrics.vaultGhostCredentialsCount >= 2);
+    assert.ok(opsCheck.body.metrics.brokerSaasMrrEgp > 0);
+    assert.ok(opsCheck.body.metrics.developerListingsCount >= 7);
+  });
 });

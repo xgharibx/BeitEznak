@@ -50,7 +50,51 @@ const VerifyOtpSchema = z.object({
 
 const DemoBuyerLoginSchema = z.object({
   market: z.enum(['cairo', 'dubai']).default('cairo'),
+  mode: z.enum(['phone', 'ghost']).optional(),
 });
+
+const GhostMintSchema = z.object({
+  market: z.enum(['cairo', 'dubai']),
+  quietHours: z
+    .object({
+      start: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use HH:MM 24h format'),
+      end: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use HH:MM 24h format'),
+    })
+    .optional(),
+  referralCode: z.string().max(32).optional(),
+});
+
+const GhostLoginSchema = z.object({
+  recoveryKey: z.string().min(8).max(64),
+});
+
+const DeveloperLoginSchema = z.object({
+  partnerCode: z.string().min(4).max(64),
+});
+
+const DemoDeveloperLoginSchema = z.object({
+  market: z.enum(['cairo', 'dubai']).default('cairo'),
+});
+
+const DEVELOPER_PARTNERS: Record<
+  string,
+  { id: string; name: string; market: Market; accessCode: string; tier: string }
+> = {
+  'DEV-EMAAR-DXB': {
+    id: 'DEV-EMAAR-DXB',
+    name: 'Emaar Properties — Market Intelligence',
+    market: 'dubai',
+    accessCode: 'EMAAR-PARTNER-2026',
+    tier: 'Enterprise Heatmap SaaS',
+  },
+  'DEV-SODIC-CAI': {
+    id: 'DEV-SODIC-CAI',
+    name: 'SODIC & Emaar Misr — Demand Desk',
+    market: 'cairo',
+    accessCode: 'SODIC-PARTNER-2026',
+    tier: 'Enterprise Heatmap SaaS',
+  },
+};
 
 const BrokerLoginSchema = z.object({
   licenseNumber: z.string().min(4).max(40),
@@ -154,6 +198,28 @@ export function createAuthRoutes(deps: {
         role: 'broker',
         actorId: broker.id,
         profile: broker,
+        demoMode: deps.demoAllowed,
+      });
+      return;
+    }
+
+    if (actor.role === 'developer') {
+      const partner = DEVELOPER_PARTNERS[actor.actorId] ?? {
+        id: actor.actorId,
+        name: 'Verified Developer Partner',
+        market: 'cairo' as Market,
+        tier: 'Enterprise Heatmap SaaS',
+      };
+      res.json({
+        authenticated: true,
+        role: 'developer',
+        actorId: partner.id,
+        profile: {
+          id: partner.id,
+          name: partner.name,
+          market: partner.market,
+          tier: partner.tier,
+        },
         demoMode: deps.demoAllowed,
       });
       return;
@@ -280,6 +346,114 @@ export function createAuthRoutes(deps: {
     });
   });
 
+  // POST /api/auth/buyer/ghost-mint — ZERO-PHONE GHOST PASS (No Phone, Email, or Name!)
+  router.post('/auth/buyer/ghost-mint', (req, res) => {
+    const body = parseWithSchema(GhostMintSchema, req.body, res);
+    if (!body) return;
+
+    const blindBuyerId = deps.coreDb.generateUniqueBlindBuyerId();
+    const recoveryKey = deps.vaultCrypto.generateGhostRecoveryKey();
+    const quietHours = body.quietHours ?? { start: '22:00', end: '09:00' };
+    const createdAt = new Date().toISOString();
+
+    let referredByCode: string | null = null;
+    let referralBonusCredit: string | null = null;
+    let initialTrust = 64; // Zero-phone cryptographic pass baseline
+
+    if (body.referralCode && body.referralCode.trim().length >= 4) {
+      const normalizedRef = body.referralCode.trim().toUpperCase();
+      const referrer = deps.coreDb.findBuyerByReferralCode(normalizedRef);
+      if (referrer && referrer.blindBuyerId !== blindBuyerId) {
+        referredByCode = referrer.referralCode ?? normalizedRef;
+        referralBonusCredit =
+          body.market === 'dubai'
+            ? 'AED 1,500 Extra Snagging Credit'
+            : 'EGP 5,000 Extra Snagging Credit';
+        initialTrust = 74;
+        const referrerCredit =
+          referrer.market === 'dubai'
+            ? 'AED 1,500 Extra Snagging Credit'
+            : 'EGP 5,000 Extra Snagging Credit';
+        deps.coreDb.updateBuyer(referrer.blindBuyerId, {
+          trustScore: Math.min(100, referrer.trustScore + 10),
+          referralBonusCredit: referrer.referralBonusCredit ?? referrerCredit,
+        });
+      }
+    }
+
+    // Store ONLY salted HMAC hash of recovery key in Vault — ZERO phone number anywhere!
+    deps.vaultDb.storeGhostCredential({
+      blindBuyerId,
+      recoveryKey,
+    });
+
+    const buyer = deps.coreDb.createBuyer({
+      blindBuyerId,
+      market: body.market,
+      intentTier: 'explorer',
+      trustScore: initialTrust,
+      showUpRate: 100,
+      holdStatus: 'none',
+      holdAmountDisplay: null,
+      financialBadge: null,
+      quietHours,
+      ghostMode: true,
+      authMode: 'ghost_key',
+      pausedHunt: false,
+      referredByCode,
+      referralBonusCredit,
+      createdAt,
+    });
+
+    setRoleSessionCookie(res, deps.vaultCrypto, 'buyer', buyer.blindBuyerId);
+    res.status(201).json({
+      authenticated: true,
+      role: 'buyer',
+      actorId: buyer.blindBuyerId,
+      profile: buyer,
+      buyer,
+      recoveryKey,
+      zeroPhoneGuarantee: true,
+      demoMode: deps.demoAllowed,
+      isNew: true,
+    });
+  });
+
+  // POST /api/auth/buyer/ghost-login — Sign back in with 128-bit Ghost Recovery Key (ZERO phone!)
+  router.post('/auth/buyer/ghost-login', (req, res) => {
+    const body = parseWithSchema(GhostLoginSchema, req.body, res);
+    if (!body) return;
+
+    const blindBuyerId = deps.vaultDb.findBlindBuyerIdByGhostKey(body.recoveryKey);
+    if (!blindBuyerId) {
+      res.status(401).json({
+        error: 'Invalid Ghost Recovery Key. Please check your saved key and try again.',
+        code: 'INVALID_GHOST_KEY',
+      });
+      return;
+    }
+
+    const buyer = deps.coreDb.getBuyer(blindBuyerId);
+    if (!buyer) {
+      res.status(404).json({
+        error: 'Buyer pass not found.',
+        code: 'BUYER_NOT_FOUND',
+      });
+      return;
+    }
+
+    setRoleSessionCookie(res, deps.vaultCrypto, 'buyer', buyer.blindBuyerId);
+    res.json({
+      authenticated: true,
+      role: 'buyer',
+      actorId: buyer.blindBuyerId,
+      profile: buyer,
+      buyer,
+      zeroPhoneGuarantee: buyer.authMode === 'ghost_key',
+      demoMode: deps.demoAllowed,
+    });
+  });
+
   // POST /api/auth/buyer/demo
   router.post('/auth/buyer/demo', (req, res) => {
     if (!deps.demoAllowed) {
@@ -293,7 +467,12 @@ export function createAuthRoutes(deps: {
     const body = parseWithSchema(DemoBuyerLoginSchema, req.body ?? {}, res);
     if (!body) return;
 
-    const targetId = body.market === 'dubai' ? 'BUY-7104' : 'BUY-4821';
+    const targetId =
+      body.mode === 'ghost'
+        ? 'BUY-9052'
+        : body.market === 'dubai'
+          ? 'BUY-7104'
+          : 'BUY-4821';
     const buyer = deps.coreDb.getBuyer(targetId);
     if (!buyer) {
       res.status(404).json({
@@ -310,6 +489,72 @@ export function createAuthRoutes(deps: {
       actorId: buyer.blindBuyerId,
       profile: buyer,
       buyer,
+      demoMode: deps.demoAllowed,
+    });
+  });
+
+  // POST /api/auth/developer/login
+  router.post('/auth/developer/login', (req, res) => {
+    const body = parseWithSchema(DeveloperLoginSchema, req.body, res);
+    if (!body) return;
+
+    const normalizedCode = body.partnerCode.trim().toUpperCase();
+    const matched = Object.values(DEVELOPER_PARTNERS).find((p) =>
+      timingSafeCompareSecret(normalizedCode, p.accessCode)
+    );
+
+    if (!matched) {
+      res.status(401).json({
+        error: 'Invalid Developer Partner access code.',
+        code: 'INVALID_CREDENTIALS',
+      });
+      return;
+    }
+
+    setRoleSessionCookie(res, deps.vaultCrypto, 'developer', matched.id);
+    res.json({
+      authenticated: true,
+      role: 'developer',
+      actorId: matched.id,
+      profile: {
+        id: matched.id,
+        name: matched.name,
+        market: matched.market,
+        tier: matched.tier,
+      },
+      demoMode: deps.demoAllowed,
+    });
+  });
+
+  // POST /api/auth/developer/demo
+  router.post('/auth/developer/demo', (req, res) => {
+    if (!deps.demoAllowed) {
+      res.status(403).json({
+        error: 'Demo sign-in is disabled in strict production mode.',
+        code: 'DEMO_DISABLED',
+      });
+      return;
+    }
+
+    const body = parseWithSchema(DemoDeveloperLoginSchema, req.body ?? {}, res);
+    if (!body) return;
+
+    const partner =
+      body.market === 'dubai'
+        ? DEVELOPER_PARTNERS['DEV-EMAAR-DXB']!
+        : DEVELOPER_PARTNERS['DEV-SODIC-CAI']!;
+
+    setRoleSessionCookie(res, deps.vaultCrypto, 'developer', partner.id);
+    res.json({
+      authenticated: true,
+      role: 'developer',
+      actorId: partner.id,
+      profile: {
+        id: partner.id,
+        name: partner.name,
+        market: partner.market,
+        tier: partner.tier,
+      },
       demoMode: deps.demoAllowed,
     });
   });

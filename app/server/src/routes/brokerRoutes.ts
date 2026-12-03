@@ -11,8 +11,62 @@ import {
   requireRole,
   setRoleSessionCookie,
 } from '../middleware/security.js';
-import type { Market } from '../types.js';
+import type { BrokerPlanKey, Currency, Market } from '../types.js';
 import type { VaultCrypto } from '../vault/crypto.js';
+
+const UpdatePlanSchema = z.object({
+  planKey: z.enum(['standard', 'pro_compliance', 'elite_desk']),
+});
+
+function getPlansForMarket(market: Market): Array<{
+  planKey: BrokerPlanKey;
+  planLabel: string;
+  monthlyFee: number;
+  currency: Currency;
+  maskedMinutesIncluded: number;
+  features: string[];
+}> {
+  const isDubai = market === 'dubai';
+  const currency: Currency = isDubai ? 'AED' : 'EGP';
+  return [
+    {
+      planKey: 'standard',
+      planLabel: 'Standard Verified Seat',
+      monthlyFee: 0,
+      currency,
+      maskedMinutesIncluded: 90,
+      features: [
+        'Explorer blind brief access',
+        '90 carrier-masked DID minutes / month',
+        'Real-time anti-leakage protection',
+      ],
+    },
+    {
+      planKey: 'pro_compliance',
+      planLabel: 'Pro Compliance Seat',
+      monthlyFee: isDubai ? 450 : 3500,
+      currency,
+      maskedMinutesIncluded: 400,
+      features: [
+        'Silver Verified buyer briefs + Blind RFP room',
+        '400 masked DID minutes / month (covers telecom COGS)',
+        'NTRA / UAE Res. 56 compliance audit logs',
+      ],
+    },
+    {
+      planKey: 'elite_desk',
+      planLabel: 'Elite Compliance Desk',
+      monthlyFee: isDubai ? 1100 : 8500,
+      currency,
+      maskedMinutesIncluded: 1200,
+      features: [
+        'Priority Gold buyer briefs & VIP off-market matching',
+        '1,200 masked DID minutes + 48h Commission Advance eligibility',
+        'Dedicated agency SLA & compliance protection radar',
+      ],
+    },
+  ];
+}
 
 const RegisterBrokerSchema = z.object({
   name: z.string().min(2).max(100),
@@ -291,6 +345,148 @@ export function createBrokerRoutes(deps: { coreDb: CoreDb; vaultCrypto: VaultCry
     }
 
     res.json({ brief, proposals: ownProposals });
+  });
+
+  // GET /api/brokers/:brokerId/billing — Compliance SaaS Seat + Commission Ledger + 48h Advance Wallet
+  router.get('/brokers/:brokerId/billing', requireRole('broker'), (req, res) => {
+    const targetBrokerId = String(req.params.brokerId);
+    if (req.veilActor!.actorId !== targetBrokerId) {
+      res.status(403).json({
+        error: 'Forbidden. You can only access your own billing and commission ledger.',
+        code: 'FORBIDDEN_RESOURCE',
+      });
+      return;
+    }
+
+    const broker = deps.coreDb.getBroker(targetBrokerId);
+    if (!broker) {
+      res.status(404).json({ error: 'Broker not found.', code: 'BROKER_NOT_FOUND' });
+      return;
+    }
+
+    const availablePlans = getPlansForMarket(broker.market);
+    const subscription =
+      deps.coreDb.getBrokerSubscription(broker.id) ??
+      deps.coreDb.upsertBrokerSubscription({
+        brokerId: broker.id,
+        planKey: 'standard',
+        planLabel: availablePlans[0]!.planLabel,
+        monthlyFee: availablePlans[0]!.monthlyFee,
+        currency: availablePlans[0]!.currency,
+        maskedMinutesIncluded: availablePlans[0]!.maskedMinutesIncluded,
+        status: 'active',
+        updatedAt: new Date().toISOString(),
+      });
+
+    const certificates = deps.coreDb.listCertificatesByBroker(broker.id);
+    const advances = deps.coreDb.listCommissionAdvancesByBroker(broker.id);
+    const protectedGrossPayout = certificates.reduce((sum, c) => sum + c.brokerPayoutAmount, 0);
+    const advancedTotal = advances.reduce((sum, a) => sum + a.netDisbursementAmount, 0);
+
+    res.json({
+      broker,
+      subscription,
+      availablePlans,
+      certificates,
+      advances,
+      totals: {
+        currency: broker.market === 'dubai' ? 'AED' : 'EGP',
+        protectedGrossPayout,
+        advancedTotal,
+        eligibleForAdvanceCount: certificates.filter(
+          (c) => !advances.some((a) => a.certId === c.certId)
+        ).length,
+      },
+    });
+  });
+
+  // POST /api/brokers/:brokerId/billing/plan — Switch Broker Compliance SaaS Seat Plan
+  router.post('/brokers/:brokerId/billing/plan', requireRole('broker'), (req, res) => {
+    const targetBrokerId = String(req.params.brokerId);
+    if (req.veilActor!.actorId !== targetBrokerId) {
+      res.status(403).json({
+        error: 'Forbidden. You can only manage your own advisor seat subscription.',
+        code: 'FORBIDDEN_RESOURCE',
+      });
+      return;
+    }
+
+    const body = parseWithSchema(UpdatePlanSchema, req.body, res);
+    if (!body) return;
+
+    const broker = deps.coreDb.getBroker(targetBrokerId);
+    if (!broker) {
+      res.status(404).json({ error: 'Broker not found.', code: 'BROKER_NOT_FOUND' });
+      return;
+    }
+
+    const plan = getPlansForMarket(broker.market).find((p) => p.planKey === body.planKey)!;
+    const subscription = deps.coreDb.upsertBrokerSubscription({
+      brokerId: broker.id,
+      planKey: plan.planKey,
+      planLabel: plan.planLabel,
+      monthlyFee: plan.monthlyFee,
+      currency: plan.currency,
+      maskedMinutesIncluded: plan.maskedMinutesIncluded,
+      status: 'active',
+      updatedAt: new Date().toISOString(),
+    });
+
+    res.json({ subscription });
+  });
+
+  // POST /api/brokers/:brokerId/payouts/:certId/advance — 48-Hour Accelerated Commission Payout
+  router.post('/brokers/:brokerId/payouts/:certId/advance', requireRole('broker'), (req, res) => {
+    const targetBrokerId = String(req.params.brokerId);
+    const certId = String(req.params.certId);
+    if (req.veilActor!.actorId !== targetBrokerId) {
+      res.status(403).json({
+        error: 'Forbidden. You can only request commission advances for your own closed deals.',
+        code: 'FORBIDDEN_RESOURCE',
+      });
+      return;
+    }
+
+    const certs = deps.coreDb.listCertificatesByBroker(targetBrokerId);
+    const cert = certs.find((c) => c.certId === certId);
+    if (!cert) {
+      res.status(404).json({
+        error: 'Protected commission certificate not found for this advisor.',
+        code: 'CERT_NOT_FOUND',
+      });
+      return;
+    }
+
+    const existingAdvances = deps.coreDb.listCommissionAdvancesByBroker(targetBrokerId);
+    if (existingAdvances.some((a) => a.certId === cert.certId)) {
+      res.status(409).json({
+        error: 'A 48-hour commission advance has already been approved for this certificate.',
+        code: 'ADVANCE_ALREADY_REQUESTED',
+      });
+      return;
+    }
+
+    const advancePct = 70;
+    const advanceAmount = Math.round(cert.brokerPayoutAmount * (advancePct / 100));
+    const factoringFeeAmount = Math.round(advanceAmount * 0.035);
+    const netDisbursementAmount = advanceAmount - factoringFeeAmount;
+
+    const advance = deps.coreDb.createCommissionAdvance({
+      id: `ADV-${crypto.randomBytes(3).toString('hex').toUpperCase()}`,
+      certId: cert.certId,
+      brokerId: targetBrokerId,
+      market: cert.market,
+      currency: cert.currency,
+      grossBrokerPayout: cert.brokerPayoutAmount,
+      advancePct,
+      advanceAmount,
+      factoringFeeAmount,
+      netDisbursementAmount,
+      status: 'approved_48h',
+      requestedAt: new Date().toISOString(),
+    });
+
+    res.status(201).json({ advance });
   });
 
   return router;

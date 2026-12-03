@@ -3,7 +3,9 @@ export type IntentTier = 'explorer' | 'silver' | 'gold';
 export type BrokerTier = 'standard' | 'pro' | 'elite';
 export type LicenseAuthority = 'GOEIC' | 'DLD_RERA' | 'REGA_FAL';
 export type PaymentMode = 'cash' | 'installments' | 'mortgage';
-export type AuthRole = 'public' | 'buyer' | 'broker' | 'ops';
+export type AuthRole = 'public' | 'buyer' | 'broker' | 'developer' | 'ops';
+export type BuyerAuthMode = 'ghost_key' | 'vault_phone';
+export type BrokerPlanKey = 'standard' | 'pro_compliance' | 'elite_desk';
 
 export interface OpsOfficerProfile {
   id: string;
@@ -11,11 +13,18 @@ export interface OpsOfficerProfile {
   clearance: string;
 }
 
+export interface DeveloperPartnerProfile {
+  id: string;
+  name: string;
+  market: Market;
+  tier: string;
+}
+
 export interface AuthMeResponse {
   authenticated: boolean;
   role: AuthRole;
   actorId: string | null;
-  profile: BuyerProfile | Broker | OpsOfficerProfile | null;
+  profile: BuyerProfile | Broker | DeveloperPartnerProfile | OpsOfficerProfile | null;
   demoMode: boolean;
 }
 
@@ -30,7 +39,117 @@ export interface BuyerProfile {
   financialBadge: string | null; // e.g. "Budget Band Verified: EGP 12M-16M"
   quietHours: { start: string; end: string };
   ghostMode: boolean;
+  authMode?: BuyerAuthMode;
+  pausedHunt?: boolean;
+  referralCode?: string;
+  referredByCode?: string | null;
+  referralBonusCredit?: string | null;
   createdAt: string;
+}
+
+export interface BuyerReferralResponse {
+  referralCode: string;
+  referralsCount: number;
+  referredByCode: string | null;
+  bonusCredit: string | null;
+  rewardSummary: string;
+}
+
+export interface BrokerSubscription {
+  brokerId: string;
+  planKey: BrokerPlanKey;
+  planLabel: string;
+  monthlyFee: number;
+  currency: 'EGP' | 'AED';
+  maskedMinutesIncluded: number;
+  status: 'active';
+  updatedAt: string;
+}
+
+export interface BrokerPlanOption {
+  planKey: BrokerPlanKey;
+  planLabel: string;
+  monthlyFee: number;
+  currency: 'EGP' | 'AED';
+  maskedMinutesIncluded: number;
+  features: string[];
+}
+
+export interface CommissionAdvance {
+  id: string;
+  certId: string;
+  brokerId: string;
+  market: Market;
+  currency: 'EGP' | 'AED';
+  grossBrokerPayout: number;
+  advancePct: number;
+  advanceAmount: number;
+  factoringFeeAmount: number;
+  netDisbursementAmount: number;
+  status: 'approved_48h';
+  requestedAt: string;
+}
+
+export interface BrokerBillingResponse {
+  broker: Broker;
+  subscription: BrokerSubscription;
+  availablePlans: BrokerPlanOption[];
+  certificates: ClientProtectionCertificate[];
+  advances: CommissionAdvance[];
+  totals: {
+    currency: 'EGP' | 'AED';
+    protectedGrossPayout: number;
+    advancedTotal: number;
+    eligibleForAdvanceCount: number;
+  };
+}
+
+export interface DeveloperInventoryItem {
+  id: string;
+  developerName: string;
+  projectName: string;
+  market: Market;
+  district: string;
+  unitType: string;
+  areaSqm: number;
+  officialPrice: number;
+  currency: 'EGP' | 'AED';
+  minDownPaymentPct: number;
+  maxInstallmentYears: number;
+  deliveryYear: number;
+  unitsAvailable: number;
+  verifiedAt: string;
+}
+
+export interface DemandHeatmapCluster {
+  market: Market;
+  district: string;
+  unitType: string;
+  currency: 'EGP' | 'AED';
+  activeBriefsCount: number;
+  goldCount: number;
+  silverCount: number;
+  explorerCount: number;
+  avgBudgetMin: number;
+  avgBudgetMax: number;
+  totalBuyingPower: number;
+  dominantPaymentMode: PaymentMode;
+  avgTimelineDays: number;
+  avgClarityScore: number;
+  zeroPhoneSharePct: number;
+}
+
+export interface DeveloperHeatmapResponse {
+  market: Market | 'all';
+  zeroPiiVerified: boolean;
+  summary: {
+    totalActiveBriefs: number;
+    goldSharePct: number;
+    verifiedIntentSharePct: number;
+    zeroPhoneAdoptionPct: number;
+    clustersCount: number;
+  };
+  clusters: DemandHeatmapCluster[];
 }
 
 export interface DemandBrief {
@@ -247,6 +366,7 @@ export interface SendMessageResponse {
 export interface MaskedCallResponse {
   connected: boolean;
   proxyDid: string;
+  channelMode?: 'in_app_webrtc' | 'carrier_pstn_masked';
   whisper: string;
   latencyMs: number;
   error?: string;

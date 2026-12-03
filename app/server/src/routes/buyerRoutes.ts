@@ -59,6 +59,39 @@ const VerifyBpiSchema = z
     }
   );
 
+const UpdatePrivacySchema = z.object({
+  pausedHunt: z.boolean().optional(),
+  quietHours: z
+    .object({
+      start: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use HH:MM 24h format'),
+      end: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use HH:MM 24h format'),
+    })
+    .optional(),
+});
+
+const LinkOptionalPhoneSchema = z.object({
+  phone: z
+    .string()
+    .min(7, 'Phone number is too short')
+    .max(25, 'Phone number is too long')
+    .refine(
+      (val) => {
+        const digits = normalizePhoneNumber(val).replace(/\D/g, '');
+        return digits.length >= 8 && digits.length <= 16;
+      },
+      { message: 'Phone number must contain between 8 and 16 digits' }
+    ),
+});
+
+const RedeemReferralSchema = z.object({
+  code: z.string().min(4).max(32),
+});
+
+const ProposalDecisionSchema = z.object({
+  decision: z.enum(['shortlisted', 'rejected']),
+  burnSessionIfOpen: z.boolean().optional(),
+});
+
 const CreateBriefSchema = z
   .object({
     market: z.enum(['cairo', 'dubai']).optional(),
@@ -324,6 +357,221 @@ export function createBuyerRoutes(deps: {
     });
 
     res.status(201).json({ brief, matchedBrokers });
+  });
+
+  // PATCH /api/buyers/:blindBuyerId/privacy — Live Pause Hunt (Ghost Mode) & Quiet Hours
+  router.patch('/buyers/:blindBuyerId/privacy', requireRole('buyer'), (req, res) => {
+    const targetBuyerId = String(req.params.blindBuyerId);
+    if (req.veilActor!.actorId !== targetBuyerId) {
+      res.status(403).json({
+        error: 'Forbidden. You can only update privacy controls for your own pass.',
+        code: 'FORBIDDEN_RESOURCE',
+      });
+      return;
+    }
+
+    const body = parseWithSchema(UpdatePrivacySchema, req.body, res);
+    if (!body) return;
+
+    const updated = deps.coreDb.updateBuyer(targetBuyerId, {
+      ...(body.pausedHunt !== undefined ? { pausedHunt: body.pausedHunt } : {}),
+      ...(body.quietHours ? { quietHours: body.quietHours } : {}),
+    });
+
+    if (!updated) {
+      res.status(404).json({ error: 'Buyer profile not found.', code: 'BUYER_NOT_FOUND' });
+      return;
+    }
+
+    res.json({ buyer: updated });
+  });
+
+  // POST /api/buyers/:blindBuyerId/link-phone — Optional phone linking for Zero-Phone Ghost Pass buyers
+  router.post('/buyers/:blindBuyerId/link-phone', requireRole('buyer'), (req, res) => {
+    const targetBuyerId = String(req.params.blindBuyerId);
+    if (req.veilActor!.actorId !== targetBuyerId) {
+      res.status(403).json({
+        error: 'Forbidden. You can only link a phone number to your own private pass.',
+        code: 'FORBIDDEN_RESOURCE',
+      });
+      return;
+    }
+
+    const body = parseWithSchema(LinkOptionalPhoneSchema, req.body, res);
+    if (!body) return;
+
+    const existing = deps.coreDb.getBuyer(targetBuyerId);
+    if (!existing) {
+      res.status(404).json({ error: 'Buyer profile not found.', code: 'BUYER_NOT_FOUND' });
+      return;
+    }
+
+    deps.vaultDb.storeEncryptedIdentity({
+      blindBuyerId: targetBuyerId,
+      rawPhone: body.phone,
+      ttlDays: 30,
+    });
+
+    const updated = deps.coreDb.updateBuyer(targetBuyerId, {
+      authMode: 'vault_phone',
+    });
+
+    res.json({ buyer: updated, carrierPstnReady: true });
+  });
+
+  // GET /api/buyers/:blindBuyerId/referrals — Zero-PII Viral Growth Loop
+  router.get('/buyers/:blindBuyerId/referrals', requireRole('buyer'), (req, res) => {
+    const targetBuyerId = String(req.params.blindBuyerId);
+    if (req.veilActor!.actorId !== targetBuyerId) {
+      res.status(403).json({
+        error: 'Forbidden. You can only view your own referral status.',
+        code: 'FORBIDDEN_RESOURCE',
+      });
+      return;
+    }
+
+    const buyer = deps.coreDb.getBuyer(targetBuyerId);
+    if (!buyer) {
+      res.status(404).json({ error: 'Buyer profile not found.', code: 'BUYER_NOT_FOUND' });
+      return;
+    }
+
+    const referralCode = buyer.referralCode ?? `IZN-${buyer.blindBuyerId.replace(/^BUY-/i, '')}`;
+    const referralsCount = deps.coreDb.countReferralsByCode(referralCode);
+
+    res.json({
+      referralCode,
+      referralsCount,
+      referredByCode: buyer.referredByCode ?? null,
+      bonusCredit: buyer.referralBonusCredit ?? null,
+      rewardSummary:
+        buyer.market === 'dubai'
+          ? '+10 Trust Boost & AED 1,500 Extra Handover Snagging Credit for both parties'
+          : '+10 Trust Boost & EGP 5,000 Extra Handover Snagging Credit for both parties',
+    });
+  });
+
+  // POST /api/buyers/:blindBuyerId/referrals/redeem
+  router.post('/buyers/:blindBuyerId/referrals/redeem', requireRole('buyer'), (req, res) => {
+    const targetBuyerId = String(req.params.blindBuyerId);
+    if (req.veilActor!.actorId !== targetBuyerId) {
+      res.status(403).json({
+        error: 'Forbidden. You can only redeem referrals on your own pass.',
+        code: 'FORBIDDEN_RESOURCE',
+      });
+      return;
+    }
+
+    const body = parseWithSchema(RedeemReferralSchema, req.body, res);
+    if (!body) return;
+
+    const buyer = deps.coreDb.getBuyer(targetBuyerId);
+    if (!buyer) {
+      res.status(404).json({ error: 'Buyer profile not found.', code: 'BUYER_NOT_FOUND' });
+      return;
+    }
+
+    if (buyer.referredByCode) {
+      res.status(409).json({
+        error: 'A referral perk has already been activated on this private pass.',
+        code: 'ALREADY_REFERRED',
+      });
+      return;
+    }
+
+    const normalizedCode = body.code.trim().toUpperCase();
+    const referrer = deps.coreDb.findBuyerByReferralCode(normalizedCode);
+    if (!referrer) {
+      res.status(404).json({
+        error: 'Referral code not recognized.',
+        code: 'INVALID_REFERRAL_CODE',
+      });
+      return;
+    }
+
+    if (referrer.blindBuyerId === buyer.blindBuyerId) {
+      res.status(400).json({
+        error: 'You cannot redeem your own referral code.',
+        code: 'SELF_REFERRAL',
+      });
+      return;
+    }
+
+    const buyerCredit =
+      buyer.market === 'dubai'
+        ? 'AED 1,500 Extra Snagging Credit'
+        : 'EGP 5,000 Extra Snagging Credit';
+    const referrerCredit =
+      referrer.market === 'dubai'
+        ? 'AED 1,500 Extra Snagging Credit'
+        : 'EGP 5,000 Extra Snagging Credit';
+
+    const updatedBuyer = deps.coreDb.updateBuyer(buyer.blindBuyerId, {
+      trustScore: Math.min(100, buyer.trustScore + 10),
+      referredByCode: referrer.referralCode ?? normalizedCode,
+      referralBonusCredit: buyerCredit,
+    });
+
+    deps.coreDb.updateBuyer(referrer.blindBuyerId, {
+      trustScore: Math.min(100, referrer.trustScore + 10),
+      referralBonusCredit: referrer.referralBonusCredit ?? referrerCredit,
+    });
+
+    res.json({
+      buyer: updatedBuyer,
+      bonusCredit: buyerCredit,
+    });
+  });
+
+  // POST /api/proposals/:proposalId/decision — Buyer Shortlist or Polite Dismiss (+ optional auto-burn)
+  router.post('/proposals/:proposalId/decision', requireRole('buyer'), (req, res) => {
+    const body = parseWithSchema(ProposalDecisionSchema, req.body, res);
+    if (!body) return;
+
+    const proposal = deps.coreDb.getProposal(String(req.params.proposalId));
+    if (!proposal) {
+      res.status(404).json({ error: 'Proposal not found.', code: 'PROPOSAL_NOT_FOUND' });
+      return;
+    }
+
+    const brief = deps.coreDb.getBrief(proposal.briefId);
+    if (!brief || brief.blindBuyerId !== req.veilActor!.actorId) {
+      res.status(403).json({
+        error: 'Forbidden. Only the brief owner can shortlist or dismiss offers.',
+        code: 'FORBIDDEN_RESOURCE',
+      });
+      return;
+    }
+
+    const updatedProposal = deps.coreDb.updateProposalStatus(proposal.id, body.decision)!;
+    let burnedSessionId: string | null = null;
+
+    if (body.decision === 'rejected' && body.burnSessionIfOpen) {
+      const openSession = deps.coreDb.findOpenSession(proposal.briefId, proposal.brokerId);
+      if (openSession && openSession.status === 'active') {
+        const burn = deps.vaultDb.burnProxyRoute(openSession.id);
+        deps.coreDb.markSessionBurned(
+          openSession.id,
+          'Buyer politely dismissed proposal from comparison room',
+          burn.burnLatencyMs
+        );
+        deps.coreDb.logComplianceEvent({
+          eventType: 'bridge_burned',
+          severity: 'low',
+          market: brief.market,
+          brokerId: proposal.brokerId,
+          sessionId: openSession.id,
+          blindBuyerId: brief.blindBuyerId,
+          summary: `Auto-burned proxy route (${burn.burnLatencyMs}ms) when buyer dismissed proposal ${proposal.id}.`,
+        });
+        burnedSessionId = openSession.id;
+      }
+    }
+
+    res.json({
+      proposal: updatedProposal,
+      burnedSessionId,
+    });
   });
 
   return router;

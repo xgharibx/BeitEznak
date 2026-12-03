@@ -5,6 +5,7 @@ import {
   BadgeCheck,
   Briefcase,
   CheckCircle2,
+  CreditCard,
   FilePlus2,
   MessageSquare,
   PhoneCall,
@@ -16,11 +17,14 @@ import {
   ShieldCheck,
   ShieldOff,
   Star,
+  Wallet,
   X,
 } from 'lucide-react';
 import { api, ApiError } from '../api';
 import type {
   Broker,
+  BrokerBillingResponse,
+  BrokerPlanKey,
   DemandBrief,
   DoubleBlindReview,
   LicenseAuthority,
@@ -51,7 +55,7 @@ interface BrokerWorkspaceProps {
   onDataMutated?: () => void;
 }
 
-type BrokerTab = 'feed' | 'channels';
+type BrokerTab = 'feed' | 'channels' | 'billing';
 
 const EASE_APPLE = [0.22, 1, 0.36, 1] as const;
 
@@ -185,6 +189,12 @@ export function BrokerWorkspace({
 
   const [banner, setBanner] = useState<{ tone: 'ok' | 'warn' | 'err'; text: string } | null>(null);
 
+  // Phase 2: Broker Compliance SaaS Billing & 48h Commission Advance Wallet
+  const [billing, setBilling] = useState<BrokerBillingResponse | null>(null);
+  const [loadingBilling, setLoadingBilling] = useState(false);
+  const [updatingPlanKey, setUpdatingPlanKey] = useState<BrokerPlanKey | null>(null);
+  const [advancingCertId, setAdvancingCertId] = useState<string | null>(null);
+
   const activeMarket: Market = activeBroker?.market ?? market;
   const currency = getCurrencyForMarket(activeMarket);
 
@@ -234,6 +244,67 @@ export function BrokerWorkspace({
       void loadBrokerFeed(selectedBrokerId);
     }
   }, [selectedBrokerId, loadBrokerFeed]);
+
+  const loadBrokerBilling = useCallback(async (brokerId: string) => {
+    if (!brokerId) return;
+    setLoadingBilling(true);
+    try {
+      const res = await api.getBrokerBilling(brokerId);
+      setBilling(res);
+    } catch {
+      // Optional lazy fetch
+    } finally {
+      setLoadingBilling(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (tab === 'billing' && selectedBrokerId) {
+      void loadBrokerBilling(selectedBrokerId);
+    }
+  }, [tab, selectedBrokerId, loadBrokerBilling]);
+
+  const handleSelectPlan = async (planKey: BrokerPlanKey) => {
+    if (!selectedBrokerId) return;
+    setUpdatingPlanKey(planKey);
+    try {
+      const res = await api.updateBrokerPlan(selectedBrokerId, { planKey });
+      await loadBrokerBilling(selectedBrokerId);
+      setBanner({
+        tone: 'ok',
+        text: `Active compliance seat updated to ${res.subscription.planLabel} (${res.subscription.maskedMinutesIncluded} masked DID minutes/mo).`,
+      });
+      onDataMutated?.();
+    } catch (err) {
+      setBanner({
+        tone: 'err',
+        text: err instanceof Error ? err.message : 'Unable to switch seat subscription.',
+      });
+    } finally {
+      setUpdatingPlanKey(null);
+    }
+  };
+
+  const handleRequestAdvance = async (certId: string) => {
+    if (!selectedBrokerId) return;
+    setAdvancingCertId(certId);
+    try {
+      const res = await api.requestCommissionAdvance(selectedBrokerId, certId);
+      await loadBrokerBilling(selectedBrokerId);
+      setBanner({
+        tone: 'ok',
+        text: `48-Hour Commission Advance approved (${formatMoney(res.advance.netDisbursementAmount, res.advance.currency)} net payout for ${certId}).`,
+      });
+      onDataMutated?.();
+    } catch (err) {
+      setBanner({
+        tone: 'err',
+        text: err instanceof Error ? err.message : 'Unable to request 48-hour advance.',
+      });
+    } finally {
+      setAdvancingCertId(null);
+    }
+  };
 
   const loadSessionDetail = useCallback(async (sessionId: string) => {
     setLoadingSession(true);
@@ -683,6 +754,12 @@ export function BrokerWorkspace({
                 label: 'Active Private Lines',
                 count: sessions.length,
                 icon: MessageSquare,
+              },
+              {
+                key: 'billing' as const,
+                label: 'Billing & Payouts',
+                count: billing?.certificates.length ?? activeBroker?.closedDeals ?? 0,
+                icon: Wallet,
               },
             ]
           ).map((item) => {
@@ -1751,6 +1828,208 @@ export function BrokerWorkspace({
                 </>
               )}
             </div>
+          </motion.div>
+        )}
+
+        {/* TAB 3: COMPLIANCE SAAS SEAT & 48-HOUR COMMISSION PAYOUT WALLET */}
+        {tab === 'billing' && (
+          <motion.div
+            key="broker-billing"
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+            transition={{ duration: 0.25, ease: EASE_APPLE }}
+            className="space-y-6"
+          >
+            {/* Compliance SaaS Seat Plans */}
+            <section className="ios-card rounded-[28px] p-6 sm:p-7">
+              <div className="flex flex-wrap items-start justify-between gap-4">
+                <div>
+                  <h2 className="flex items-center gap-2 font-editorial text-2xl font-medium text-[#141517]">
+                    <CreditCard className="h-5 w-5 text-[#0E8A5F]" />
+                    Broker Compliance SaaS Seat
+                  </h2>
+                  <p className="mt-1 text-xs leading-relaxed text-[#686C74]">
+                    Your seat covers 100% of carrier-compliant masked DID telephony, NTRA / UAE Res.
+                    56 audit logs, and priority intent-verified brief routing.
+                  </p>
+                </div>
+                {billing?.subscription && (
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-[#0E8A5F]/10 px-3.5 py-1.5 text-xs font-semibold text-[#0B6E4B] ring-1 ring-inset ring-[#0E8A5F]/20">
+                    Active: {billing.subscription.planLabel}
+                  </span>
+                )}
+              </div>
+
+              {loadingBilling && !billing ? (
+                <div className="py-8 text-center text-xs text-[#686C74]">
+                  Loading compliance seat &amp; commission ledger…
+                </div>
+              ) : (
+                <div className="mt-5 grid grid-cols-1 gap-4 md:grid-cols-3">
+                  {(billing?.availablePlans ?? []).map((plan) => {
+                    const isCurrent = billing?.subscription.planKey === plan.planKey;
+                    return (
+                      <div
+                        key={plan.planKey}
+                        className={`flex flex-col justify-between rounded-[22px] p-5 transition-all ${
+                          isCurrent
+                            ? 'bg-[#141517] text-white shadow-ios-md'
+                            : 'bg-[#FAF9F6] text-[#141517] ring-1 ring-inset ring-black/[0.06]'
+                        }`}
+                      >
+                        <div>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-sm font-semibold">{plan.planLabel}</span>
+                            {isCurrent && (
+                              <span className="rounded-full bg-[#34D399]/20 px-2.5 py-0.5 text-[10px] font-semibold text-[#34D399]">
+                                Current
+                              </span>
+                            )}
+                          </div>
+                          <div className="mt-3 text-2xl font-semibold tabular-nums">
+                            {plan.monthlyFee === 0
+                              ? 'Free'
+                              : `${plan.currency} ${plan.monthlyFee.toLocaleString('en-US')}/mo`}
+                          </div>
+                          <div
+                            className={`mt-1 text-xs ${
+                              isCurrent ? 'text-white/75' : 'text-[#686C74]'
+                            }`}
+                          >
+                            {plan.maskedMinutesIncluded} masked DID minutes included
+                          </div>
+                          <ul
+                            className={`mt-4 space-y-1.5 text-xs ${
+                              isCurrent ? 'text-white/85' : 'text-[#4E525A]'
+                            }`}
+                          >
+                            {plan.features.map((f) => (
+                              <li key={f} className="flex items-start gap-1.5">
+                                <CheckCircle2
+                                  className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${
+                                    isCurrent ? 'text-[#34D399]' : 'text-[#0E8A5F]'
+                                  }`}
+                                />
+                                <span>{f}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+
+                        <button
+                          type="button"
+                          disabled={isCurrent || updatingPlanKey !== null}
+                          onClick={() => void handleSelectPlan(plan.planKey)}
+                          className={`mt-5 w-full rounded-full py-2.5 text-xs font-semibold transition-all disabled:opacity-50 ${
+                            isCurrent
+                              ? 'bg-white/15 text-white'
+                              : 'bg-[#141517] text-white hover:bg-[#24262B]'
+                          }`}
+                        >
+                          {isCurrent
+                            ? 'Active Plan'
+                            : updatingPlanKey === plan.planKey
+                              ? 'Updating…'
+                              : `Switch to ${plan.planLabel}`}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+
+            {/* Protected Commission Ledger & 48-Hour Accelerated Payout Wallet */}
+            <section className="ios-card rounded-[28px] p-6 sm:p-7">
+              <div className="flex flex-wrap items-end justify-between gap-4">
+                <div>
+                  <h2 className="flex items-center gap-2 font-editorial text-2xl font-medium text-[#141517]">
+                    <Wallet className="h-5 w-5 text-[#B68938]" />
+                    Protected Commission Ledger &amp; 48-Hour Advance Wallet
+                  </h2>
+                  <p className="mt-1 text-xs text-[#686C74]">
+                    Every Smart Reveal locks your 70% developer commission attribution. Request a
+                    70% accelerated payout within 48 hours instead of waiting 120 days.
+                  </p>
+                </div>
+                {billing && (
+                  <div className="flex flex-wrap gap-3 text-right">
+                    <div className="rounded-2xl bg-[#FAF9F6] px-4 py-2.5 ring-1 ring-black/[0.06]">
+                      <div className="text-[11px] text-[#686C74]">Protected Payouts</div>
+                      <div className="text-base font-semibold tabular-nums text-[#141517]">
+                        {formatMoney(billing.totals.protectedGrossPayout, billing.totals.currency)}
+                      </div>
+                    </div>
+                    <div className="rounded-2xl bg-[#ECFDF5] px-4 py-2.5 ring-1 ring-[#0E8A5F]/20">
+                      <div className="text-[11px] text-[#0B6E4B]">48h Advanced</div>
+                      <div className="text-base font-semibold tabular-nums text-[#0B6E4B]">
+                        {formatMoney(billing.totals.advancedTotal, billing.totals.currency)}
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="mt-5 space-y-3">
+                {billing && billing.certificates.length > 0 ? (
+                  billing.certificates.map((cert) => {
+                    const certId = cert.certId ?? cert.id ?? '';
+                    const advance = billing.advances.find((a) => a.certId === certId);
+                    const payoutAmount = cert.brokerPayoutAmount ?? 0;
+                    const certCurrency = cert.currency ?? currency;
+                    return (
+                      <div
+                        key={certId}
+                        className="flex flex-wrap items-center justify-between gap-4 rounded-[20px] bg-[#FAF9F6] p-4 ring-1 ring-inset ring-black/[0.06]"
+                      >
+                        <div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-mono text-xs font-semibold text-[#141517]">
+                              {certId}
+                            </span>
+                            <span className="rounded-full bg-[#0E8A5F]/10 px-2.5 py-0.5 text-[11px] font-semibold text-[#0B6E4B]">
+                              Unit {cert.unitCode}
+                            </span>
+                          </div>
+                          <div className="mt-1 text-xs text-[#686C74] tabular-nums">
+                            Agreed Price: {formatMoney(cert.agreedPrice ?? 0, certCurrency)} · Your
+                            70% Payout:{' '}
+                            <strong className="text-[#141517]">
+                              {formatMoney(payoutAmount, certCurrency)}
+                            </strong>
+                          </div>
+                        </div>
+
+                        {advance ? (
+                          <span className="inline-flex items-center gap-1.5 rounded-full bg-[#ECFDF5] px-3.5 py-1.5 text-xs font-semibold text-[#0B6E4B] ring-1 ring-[#0E8A5F]/25 tabular-nums">
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                            48h Advance Approved ({formatMoney(advance.netDisbursementAmount, advance.currency)})
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={advancingCertId === certId}
+                            onClick={() => void handleRequestAdvance(certId)}
+                            className="rounded-full bg-[#141517] px-4 py-2 text-xs font-semibold text-white shadow-ios-sm transition-colors hover:bg-[#23252A] disabled:opacity-50"
+                          >
+                            {advancingCertId === certId
+                              ? 'Approving 48h Advance…'
+                              : 'Request 48h Advance (70%)'}
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })
+                ) : (
+                  <div className="rounded-2xl bg-[#FAF9F6] px-5 py-8 text-center text-xs text-[#686C74] ring-1 ring-black/[0.05]">
+                    No locked Master Client Protection Certificates yet for this advisor. Once a
+                    buyer completes Smart Reveal on your channel, your protected commission and
+                    48-hour advance button appear here automatically.
+                  </div>
+                )}
+              </div>
+            </section>
           </motion.div>
         )}
       </AnimatePresence>

@@ -31,6 +31,7 @@ import {
 import { createAuthRoutes } from './routes/authRoutes.js';
 import { createBrokerRoutes } from './routes/brokerRoutes.js';
 import { createBuyerRoutes } from './routes/buyerRoutes.js';
+import { createDeveloperRoutes } from './routes/developerRoutes.js';
 import { createOpsRoutes } from './routes/opsRoutes.js';
 import { createPublicRoutes } from './routes/publicRoutes.js';
 import { createSessionRoutes } from './routes/sessionRoutes.js';
@@ -197,6 +198,7 @@ export function createApp(options: CreateAppOptions = {}): VeilAppInstance {
   );
   app.use('/api', createBuyerRoutes({ coreDb, vaultDb, vaultCrypto }));
   app.use('/api', createBrokerRoutes({ coreDb, vaultCrypto }));
+  app.use('/api', createDeveloperRoutes({ coreDb }));
   app.use(
     '/api',
     createSessionRoutes({

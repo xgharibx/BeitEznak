@@ -606,4 +606,197 @@ export function seedInitialData(coreDb: CoreDb, vaultDb: VaultDb): void {
   for (const evt of seedEvents) {
     coreDb.logComplianceEvent(evt);
   }
+
+  // ---------------------------------------------------------------------------
+  // PHASE 2 SEED: Zero-Phone Ghost Buyer (BUY-9052), Broker Compliance SaaS Seats
+  // & Verified Primary Developer Inventory (Cairo + Dubai)
+  // ---------------------------------------------------------------------------
+  coreDb.createBuyer({
+    blindBuyerId: 'BUY-9052',
+    market: 'cairo',
+    intentTier: 'silver',
+    trustScore: 86,
+    showUpRate: 100,
+    holdStatus: 'pre_authorized',
+    holdAmountDisplay: 'EGP 10,000 Refundable Hold',
+    financialBadge: null,
+    quietHours: { start: '21:30', end: '09:30' },
+    ghostMode: true,
+    authMode: 'ghost_key',
+    pausedHunt: false,
+    referralCode: 'IZN-9052',
+    referredByCode: 'IZN-4821',
+    referralBonusCredit: 'EGP 5,000 Extra Snagging Credit',
+    createdAt: isoHoursAgo(16),
+  });
+  // Strictly ZERO phone stored in vault_identities — ONLY salted HMAC hash of recovery key!
+  vaultDb.storeGhostCredential({
+    blindBuyerId: 'BUY-9052',
+    recoveryKey: 'BZN-GHOST-CAIRO-2026',
+  });
+  coreDb.createBrief({
+    id: 'BRF-CAI-9052',
+    blindBuyerId: 'BUY-9052',
+    market: 'cairo',
+    district: 'Sheikh Zayed',
+    unitType: '4BR Villa',
+    budgetMin: 18_000_000,
+    budgetMax: 24_000_000,
+    currency: 'EGP',
+    paymentMode: 'installments',
+    downPayment: 3_000_000,
+    timelineDays: 90,
+    notes:
+      'Zero-phone ghost buyer seeking standalone or twin house in New Zayed / SODIC Estates with private garden and 8-year developer plan.',
+    clarityScore: 92,
+    intentTier: 'silver',
+    buyerTrustScore: 86,
+    financialBadge: null,
+    status: 'matched',
+    matchedBrokerIds: ['BRK-CAI-03', 'BRK-CAI-05', 'BRK-CAI-01'],
+    createdAt: isoHoursAgo(14),
+  });
+
+  // Seed Broker Compliance SaaS Seat Subscriptions (covering 100% telecom COGS)
+  for (const broker of SEED_BROKERS) {
+    const isDubai = broker.market === 'dubai';
+    const planKey =
+      broker.tier === 'elite'
+        ? 'elite_desk'
+        : broker.tier === 'pro'
+          ? 'pro_compliance'
+          : 'standard';
+    const planLabel =
+      planKey === 'elite_desk'
+        ? 'Elite Compliance Desk'
+        : planKey === 'pro_compliance'
+          ? 'Pro Compliance Seat'
+          : 'Standard Verified Seat';
+    const monthlyFee =
+      planKey === 'elite_desk'
+        ? isDubai
+          ? 1100
+          : 8500
+        : planKey === 'pro_compliance'
+          ? isDubai
+            ? 450
+            : 3500
+          : 0;
+    const maskedMinutesIncluded =
+      planKey === 'elite_desk' ? 1200 : planKey === 'pro_compliance' ? 400 : 90;
+
+    coreDb.upsertBrokerSubscription({
+      brokerId: broker.id,
+      planKey,
+      planLabel,
+      monthlyFee,
+      currency: isDubai ? 'AED' : 'EGP',
+      maskedMinutesIncluded,
+      status: 'active',
+      updatedAt: isoHoursAgo(72),
+    });
+  }
+
+  // Seed Verified Primary Developer Inventory (Portal C)
+  const seedInventory = [
+    {
+      id: 'INV-CAI-01',
+      developerName: 'Emaar Misr',
+      projectName: 'Mivida Parc Residences',
+      market: 'cairo' as const,
+      district: 'New Cairo',
+      unitType: '3BR Apartment',
+      areaSqm: 195,
+      officialPrice: 14_200_000,
+      currency: 'EGP' as const,
+      minDownPaymentPct: 10,
+      maxInstallmentYears: 8,
+      deliveryYear: 2027,
+      unitsAvailable: 14,
+      verifiedAt: isoHoursAgo(6),
+    },
+    {
+      id: 'INV-CAI-02',
+      developerName: 'Hyde Park Developments',
+      projectName: 'Hyde Park Central Views',
+      market: 'cairo' as const,
+      district: 'Fifth Settlement',
+      unitType: '3BR Apartment',
+      areaSqm: 205,
+      officialPrice: 14_950_000,
+      currency: 'EGP' as const,
+      minDownPaymentPct: 10,
+      maxInstallmentYears: 8,
+      deliveryYear: 2028,
+      unitsAvailable: 22,
+      verifiedAt: isoHoursAgo(5),
+    },
+    {
+      id: 'INV-CAI-03',
+      developerName: 'SODIC',
+      projectName: 'The Estates New Zayed',
+      market: 'cairo' as const,
+      district: 'Sheikh Zayed',
+      unitType: '4BR Villa',
+      areaSqm: 295,
+      officialPrice: 21_800_000,
+      currency: 'EGP' as const,
+      minDownPaymentPct: 10,
+      maxInstallmentYears: 8,
+      deliveryYear: 2028,
+      unitsAvailable: 7,
+      verifiedAt: isoHoursAgo(4),
+    },
+    {
+      id: 'INV-DXB-01',
+      developerName: 'Emaar Properties',
+      projectName: 'Park Horizon — Dubai Hills',
+      market: 'dubai' as const,
+      district: 'Dubai Hills',
+      unitType: '2BR Apartment',
+      areaSqm: 122,
+      officialPrice: 2_850_000,
+      currency: 'AED' as const,
+      minDownPaymentPct: 20,
+      maxInstallmentYears: 5,
+      deliveryYear: 2027,
+      unitsAvailable: 11,
+      verifiedAt: isoHoursAgo(5),
+    },
+    {
+      id: 'INV-DXB-02',
+      developerName: 'Emaar Properties',
+      projectName: 'Creek Waters Residences',
+      market: 'dubai' as const,
+      district: 'Dubai Creek Harbour',
+      unitType: '3BR Apartment',
+      areaSqm: 168,
+      officialPrice: 3_950_000,
+      currency: 'AED' as const,
+      minDownPaymentPct: 10,
+      maxInstallmentYears: 4,
+      deliveryYear: 2027,
+      unitsAvailable: 9,
+      verifiedAt: isoHoursAgo(3),
+    },
+    {
+      id: 'INV-DXB-03',
+      developerName: 'Sobha Realty',
+      projectName: 'Sobha Hartland II Skyscape',
+      market: 'dubai' as const,
+      district: 'Dubai Marina',
+      unitType: '2BR Apartment',
+      areaSqm: 115,
+      officialPrice: 2_690_000,
+      currency: 'AED' as const,
+      minDownPaymentPct: 20,
+      maxInstallmentYears: 4,
+      deliveryYear: 2028,
+      unitsAvailable: 18,
+      verifiedAt: isoHoursAgo(2),
+    },
+  ];
+  for (const item of seedInventory) {
+    coreDb.createDeveloperInventoryItem(item);
+  }
 }

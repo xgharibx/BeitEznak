@@ -11,11 +11,17 @@ import {
   CheckCircle2,
   ChevronDown,
   Clock,
+  Copy,
   FileCheck2,
+  Gift,
   KeyRound,
   Lock,
   MessageCircle,
+  PauseCircle,
+  Phone,
   PhoneCall,
+  PhoneOff,
+  PlayCircle,
   Plus,
   QrCode,
   RefreshCw,
@@ -30,6 +36,7 @@ import { api, ApiError } from '../api';
 import type {
   Broker,
   BuyerProfile,
+  BuyerReferralResponse,
   ClientProtectionCertificate,
   ConciergeParseResponse,
   DemandBrief,
@@ -341,6 +348,18 @@ export function BuyerWorkspace({
     text: string;
   } | null>(null);
 
+  // Phase 2: Pause Hunt (Ghost Mode), Optional Phone Linking, Referrals & Proposal Decisions
+  const [togglingPause, setTogglingPause] = useState(false);
+  const [showLinkPhoneDrawer, setShowLinkPhoneDrawer] = useState(false);
+  const [optionalPhoneInput, setOptionalPhoneInput] = useState('');
+  const [linkingPhone, setLinkingPhone] = useState(false);
+  const [showReferralDrawer, setShowReferralDrawer] = useState(false);
+  const [referralInfo, setReferralInfo] = useState<BuyerReferralResponse | null>(null);
+  const [redeemCodeInput, setRedeemCodeInput] = useState('');
+  const [redeemingReferral, setRedeemingReferral] = useState(false);
+  const [copiedRefCode, setCopiedRefCode] = useState(false);
+  const [decidingProposalId, setDecidingProposalId] = useState<string | null>(null);
+
   const activeMarket: Market = buyer?.market ?? market;
   const currency = getCurrencyForMarket(activeMarket);
 
@@ -513,6 +532,133 @@ export function BuyerWorkspace({
       }
     }
   }, [activeSession, proposals, briefs, viewingProject]);
+
+  const handleTogglePauseHunt = async () => {
+    if (!buyer) return;
+    setTogglingPause(true);
+    try {
+      const nextPaused = !buyer.pausedHunt;
+      const res = await api.updateBuyerPrivacy(buyer.blindBuyerId, {
+        pausedHunt: nextPaused,
+      });
+      setBuyer(res.buyer);
+      setActionBanner({
+        tone: nextPaused ? 'warn' : 'ok',
+        text: nextPaused
+          ? 'Pause Hunt active — all incoming advisor calls are silenced until you resume.'
+          : 'Hunt resumed — your quiet hours schedule is active again.',
+      });
+      onDataMutated?.();
+    } catch (err) {
+      setActionBanner({
+        tone: 'err',
+        text: err instanceof Error ? err.message : 'Unable to update privacy state.',
+      });
+    } finally {
+      setTogglingPause(false);
+    }
+  };
+
+  const handleLinkOptionalPhone = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!buyer || !optionalPhoneInput.trim()) return;
+    setLinkingPhone(true);
+    try {
+      const res = await api.linkBuyerPhone(buyer.blindBuyerId, {
+        phone: optionalPhoneInput.trim(),
+      });
+      setBuyer(res.buyer);
+      setShowLinkPhoneDrawer(false);
+      setOptionalPhoneInput('');
+      setActionBanner({
+        tone: 'ok',
+        text: 'Phone encrypted inside AES-256-GCM Privacy Vault. Carrier PSTN masked lines unlocked.',
+      });
+      onDataMutated?.();
+    } catch (err) {
+      setActionBanner({
+        tone: 'err',
+        text: err instanceof Error ? err.message : 'Unable to link optional phone.',
+      });
+    } finally {
+      setLinkingPhone(false);
+    }
+  };
+
+  const loadReferralInfo = useCallback(async (buyerId: string) => {
+    try {
+      const res = await api.getBuyerReferrals(buyerId);
+      setReferralInfo(res);
+    } catch {
+      // Optional drawer load
+    }
+  }, []);
+
+  useEffect(() => {
+    if (showReferralDrawer && activeBuyerId) {
+      void loadReferralInfo(activeBuyerId);
+    }
+  }, [showReferralDrawer, activeBuyerId, loadReferralInfo]);
+
+  const handleRedeemReferral = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!buyer || !redeemCodeInput.trim()) return;
+    setRedeemingReferral(true);
+    try {
+      const res = await api.redeemBuyerReferral(buyer.blindBuyerId, {
+        code: redeemCodeInput.trim(),
+      });
+      setBuyer(res.buyer);
+      setRedeemCodeInput('');
+      await loadReferralInfo(buyer.blindBuyerId);
+      setActionBanner({
+        tone: 'ok',
+        text: `Referral activated! +10 Trust Boost & ${res.bonusCredit} unlocked for both passes.`,
+      });
+      onDataMutated?.();
+    } catch (err) {
+      setActionBanner({
+        tone: 'err',
+        text: err instanceof Error ? err.message : 'Referral code redemption failed.',
+      });
+    } finally {
+      setRedeemingReferral(false);
+    }
+  };
+
+  const handleProposalDecision = async (
+    proposalId: string,
+    decision: 'shortlisted' | 'rejected',
+  ) => {
+    setDecidingProposalId(proposalId);
+    try {
+      const res = await api.decideProposal(proposalId, {
+        decision,
+        burnSessionIfOpen: decision === 'rejected',
+      });
+      if (selectedBriefId) {
+        await loadProposals(selectedBriefId);
+      }
+      await loadBuyerWorkspace(activeBuyerId);
+      setActionBanner({
+        tone: decision === 'shortlisted' ? 'ok' : 'warn',
+        text:
+          decision === 'shortlisted'
+            ? `Shortlisted ${res.proposal.projectName} for priority comparison.`
+            : res.burnedSessionId
+              ? `Politely dismissed ${res.proposal.projectName} and automatically burned proxy session ${res.burnedSessionId}.`
+              : `Politely dismissed ${res.proposal.projectName}.`,
+      });
+      onDataMutated?.();
+    } catch (err) {
+      setActionBanner({
+        tone: 'err',
+        text: err instanceof Error ? err.message : 'Could not update proposal decision.',
+      });
+    } finally {
+      setDecidingProposalId(null);
+    }
+  };
 
   const handleVerifyBpi = async (targetTier: 'silver' | 'gold') => {
     if (!buyer) return;
@@ -997,37 +1143,219 @@ export function BuyerWorkspace({
             </p>
           </div>
 
-          {/* Authenticated Private Pass Status Strip (Strictly Single-User Isolated) */}
-          <div className="flex flex-wrap items-center gap-2.5">
-            <div className="ios-glass inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-xs font-semibold text-[#141517]">
-              <Lock className="h-3.5 w-3.5 text-[#0E8A5F]" />
-              <span className="tabular-nums">{activeBuyerId}</span>
-              <span className="text-[#686C74]">•</span>
-              <span className="text-[#0B6E4B]">
-                {activeMarket === 'cairo' ? 'Cairo Sanctuary' : 'Dubai Sanctuary'}
-              </span>
+          {/* Authenticated Private Pass Status Strip (Strictly Single-User Isolated + Phase 2 Controls) */}
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="ios-glass inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-xs font-semibold text-[#141517]">
+                <Lock className="h-3.5 w-3.5 text-[#0E8A5F]" />
+                <span className="tabular-nums">{activeBuyerId}</span>
+                <span className="text-[#686C74]">•</span>
+                <span className="text-[#0B6E4B]">
+                  {activeMarket === 'cairo' ? 'Cairo Sanctuary' : 'Dubai Sanctuary'}
+                </span>
+              </div>
+
+              {buyer && (
+                <span
+                  className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold ring-1 ring-inset ${
+                    buyer.authMode === 'ghost_key'
+                      ? 'bg-[#0E8A5F]/10 text-[#0B6E4B] ring-[#0E8A5F]/22'
+                      : 'bg-white/85 text-[#4E525A] ring-black/[0.06]'
+                  }`}
+                >
+                  {buyer.authMode === 'ghost_key' ? (
+                    <>
+                      <PhoneOff className="h-3.5 w-3.5 text-[#0E8A5F]" />
+                      Zero-Phone Ghost Pass
+                    </>
+                  ) : (
+                    <>
+                      <Phone className="h-3.5 w-3.5 text-[#686C74]" />
+                      Vault-Sealed Phone
+                    </>
+                  )}
+                </span>
+              )}
+
+              {buyer && (
+                <button
+                  type="button"
+                  disabled={togglingPause}
+                  onClick={() => void handleTogglePauseHunt()}
+                  className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold ring-1 ring-inset transition-all ${
+                    buyer.pausedHunt
+                      ? 'bg-[#FEF2F2] text-[#B42318] ring-[#D92D20]/25 hover:bg-[#FEE4E2]'
+                      : 'bg-white/85 text-[#4E525A] ring-black/[0.06] hover:bg-white hover:text-[#141517]'
+                  }`}
+                >
+                  {buyer.pausedHunt ? (
+                    <>
+                      <PlayCircle className="h-3.5 w-3.5" />
+                      Hunt Paused — Resume
+                    </>
+                  ) : (
+                    <>
+                      <PauseCircle className="h-3.5 w-3.5" />
+                      Pause Hunt
+                    </>
+                  )}
+                </button>
+              )}
+
+              {buyer && (
+                <button
+                  type="button"
+                  onClick={() => setShowReferralDrawer((v) => !v)}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-white/85 px-3 py-1.5 text-xs font-semibold text-[#8A631D] ring-1 ring-inset ring-[#B68938]/25 transition-colors hover:bg-[#FFFBEB]"
+                >
+                  <Gift className="h-3.5 w-3.5 text-[#B68938]" />
+                  <span>Invite &amp; Earn</span>
+                </button>
+              )}
+
+              {buyer?.authMode === 'ghost_key' && (
+                <button
+                  type="button"
+                  onClick={() => setShowLinkPhoneDrawer((v) => !v)}
+                  className="inline-flex items-center gap-1 rounded-full bg-[#F4F2ED] px-3 py-1.5 text-xs font-medium text-[#575B63] ring-1 ring-inset ring-black/[0.06] hover:bg-white hover:text-[#141517]"
+                >
+                  <Phone className="h-3 w-3" />
+                  <span>Link Phone (Optional)</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => void loadBuyerWorkspace(activeBuyerId)}
+                disabled={loadingWorkspace}
+                aria-label="Refresh private pass"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-white/80 text-[#686C74] shadow-ios-sm ring-1 ring-black/[0.05] transition-colors hover:text-[#141517]"
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${loadingWorkspace ? 'animate-spin' : ''}`}
+                />
+              </button>
             </div>
 
             {buyer && (
-              <div className="inline-flex items-center gap-1.5 rounded-full bg-white/85 px-3 py-1.5 text-xs font-medium text-[#575B63] ring-1 ring-inset ring-black/[0.06]">
-                <Clock className="h-3.5 w-3.5 text-[#686C74]" />
-                <span className="tabular-nums">
+              <div className="flex flex-wrap items-center gap-3 text-xs text-[#686C74]">
+                <span className="inline-flex items-center gap-1 tabular-nums">
+                  <Clock className="h-3.5 w-3.5" />
                   Quiet Hours {buyer.quietHours.start}–{buyer.quietHours.end}
                 </span>
+                {buyer.referralBonusCredit && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-[#FFFBEB] px-2.5 py-0.5 font-semibold text-[#8A631D] ring-1 ring-[#B68938]/20">
+                    <Gift className="h-3 w-3" />
+                    {buyer.referralBonusCredit}
+                  </span>
+                )}
               </div>
             )}
 
-            <button
-              type="button"
-              onClick={() => void loadBuyerWorkspace(activeBuyerId)}
-              disabled={loadingWorkspace}
-              aria-label="Refresh private pass"
-              className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-white/80 text-[#686C74] shadow-ios-sm ring-1 ring-black/[0.05] transition-colors hover:text-[#141517]"
-            >
-              <RefreshCw
-                className={`h-3.5 w-3.5 ${loadingWorkspace ? 'animate-spin' : ''}`}
-              />
-            </button>
+            {/* Optional Phone Linking Drawer for Zero-Phone Buyers */}
+            <AnimatePresence>
+              {showLinkPhoneDrawer && buyer?.authMode === 'ghost_key' && (
+                <motion.form
+                  initial={{ opacity: 0, height: 0 }}
+                  animate={{ opacity: 1, height: 'auto' }}
+                  exit={{ opacity: 0, height: 0 }}
+                  onSubmit={handleLinkOptionalPhone}
+                  className="overflow-hidden"
+                >
+                  <div className="ios-card flex flex-wrap items-end gap-3 rounded-[22px] p-4">
+                    <div className="min-w-[200px] flex-1">
+                      <label className="block text-xs font-medium text-[#4E525A]">
+                        Optional Mobile (Only if you want Carrier PSTN calls — sealed in Vault)
+                      </label>
+                      <input
+                        type="tel"
+                        required
+                        value={optionalPhoneInput}
+                        onChange={(e) => setOptionalPhoneInput(e.target.value)}
+                        placeholder={
+                          activeMarket === 'cairo' ? '+20 100 555 0199' : '+971 50 555 0199'
+                        }
+                        className="ios-inset mt-1.5 w-full rounded-xl px-3.5 py-2 text-sm tabular-nums text-[#141517]"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={linkingPhone}
+                      className="rounded-full bg-[#141517] px-4 py-2 text-xs font-semibold text-white shadow-ios-sm hover:bg-[#23252A] disabled:opacity-50"
+                    >
+                      {linkingPhone ? 'Encrypting…' : 'Seal in Vault'}
+                    </button>
+                  </div>
+                </motion.form>
+              )}
+            </AnimatePresence>
+
+            {/* Zero-PII Viral Referral Drawer */}
+            <AnimatePresence>
+              {showReferralDrawer && buyer && (
+                <motion.div
+                  initial={{ opacity: 0, height: 0 }}
+                  animate={{ opacity: 1, height: 'auto' }}
+                  exit={{ opacity: 0, height: 0 }}
+                  className="overflow-hidden"
+                >
+                  <div className="ios-card space-y-3 rounded-[22px] p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="text-xs font-semibold text-[#141517]">
+                          Anonymous Invite Code — Zero Names Exposed
+                        </div>
+                        <p className="mt-0.5 text-[11px] text-[#686C74]">
+                          {referralInfo?.rewardSummary ??
+                            '+10 Trust Boost & Extra Handover Snagging Credit for both passes'}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const code = referralInfo?.referralCode ?? buyer.referralCode ?? '';
+                          if (!code) return;
+                          try {
+                            await navigator.clipboard.writeText(code);
+                            setCopiedRefCode(true);
+                            setTimeout(() => setCopiedRefCode(false), 1800);
+                          } catch {
+                            // no-op
+                          }
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-full bg-[#141517] px-3.5 py-1.5 font-mono text-xs font-semibold text-white"
+                      >
+                        {copiedRefCode ? (
+                          <Check className="h-3.5 w-3.5 text-[#34D399]" />
+                        ) : (
+                          <Copy className="h-3.5 w-3.5" />
+                        )}
+                        <span>{referralInfo?.referralCode ?? buyer.referralCode}</span>
+                      </button>
+                    </div>
+
+                    {!buyer.referredByCode && (
+                      <form onSubmit={handleRedeemReferral} className="flex flex-wrap items-center gap-2 pt-1">
+                        <input
+                          type="text"
+                          value={redeemCodeInput}
+                          onChange={(e) => setRedeemCodeInput(e.target.value.toUpperCase())}
+                          placeholder="Have a friend's code? (e.g. IZN-4821)"
+                          className="ios-inset flex-1 rounded-xl px-3 py-2 text-xs font-mono text-[#141517]"
+                        />
+                        <button
+                          type="submit"
+                          disabled={redeemingReferral || !redeemCodeInput.trim()}
+                          className="rounded-full bg-[#0E8A5F] px-4 py-2 text-xs font-semibold text-white disabled:opacity-50"
+                        >
+                          {redeemingReferral ? 'Applying…' : 'Activate Bonus'}
+                        </button>
+                      </form>
+                    )}
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
           </div>
 
           {/* Clean 1-Tap Blind Proof-of-Intent Upgrade Strip */}
@@ -1777,7 +2105,71 @@ export function BuyerWorkspace({
                 </p>
               </div>
             ) : (
-              <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
+              <div className="space-y-6">
+                {/* Side-by-Side Apples-to-Apples Blind Comparison Table (when >= 2 offers) */}
+                {proposals.length >= 2 && (
+                  <div className="ios-card overflow-x-auto rounded-[24px] p-5">
+                    <div className="mb-3 flex items-center justify-between gap-2">
+                      <h3 className="text-sm font-semibold text-[#141517]">
+                        Side-by-Side Blind Comparison Matrix
+                      </h3>
+                      <span className="text-[11px] font-medium text-[#686C74]">
+                        Apples-to-apples AI-normalized outlay
+                      </span>
+                    </div>
+                    <table className="w-full min-w-[600px] border-collapse text-left text-xs">
+                      <thead>
+                        <tr className="border-b border-black/[0.06] text-[#686C74]">
+                          <th className="py-2 pr-4 font-medium">Project &amp; Advisor</th>
+                          <th className="py-2 pr-4 font-medium">Total Outlay</th>
+                          <th className="py-2 pr-4 font-medium">Price / sqm</th>
+                          <th className="py-2 pr-4 font-medium">Down / Monthly</th>
+                          <th className="py-2 pr-4 font-medium">Delivery</th>
+                          <th className="py-2 font-medium">AI Verdict</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-black/[0.05] tabular-nums">
+                        {proposals.map((p) => (
+                          <tr
+                            key={`cmp-${p.id}`}
+                            className={p.status === 'rejected' ? 'opacity-50' : ''}
+                          >
+                            <td className="py-2.5 pr-4">
+                              <div className="font-semibold text-[#141517]">{p.projectName}</div>
+                              <div className="text-[11px] text-[#686C74]">
+                                {p.brokerName} · {p.status}
+                              </div>
+                            </td>
+                            <td className="py-2.5 pr-4 font-semibold text-[#141517]">
+                              {formatMoney(p.aiAudit.effectiveTotalOutlay, currency)}
+                            </td>
+                            <td className="py-2.5 pr-4 text-[#4E525A]">
+                              {formatExactMoney(p.aiAudit.pricePerSqm, currency)}
+                            </td>
+                            <td className="py-2.5 pr-4 text-[#4E525A]">
+                              {formatMoney(p.downPayment, currency)} ·{' '}
+                              {formatMoney(p.monthlyInstallment, currency)}/mo
+                            </td>
+                            <td className="py-2.5 pr-4 text-[#4E525A]">{p.deliveryYear}</td>
+                            <td className="py-2.5">
+                              {p.aiAudit.baitPriceFlag ? (
+                                <span className="rounded-full bg-[#FEF2F2] px-2.5 py-0.5 font-semibold text-[#B42318]">
+                                  Bait Flag
+                                </span>
+                              ) : (
+                                <span className="rounded-full bg-[#0E8A5F]/10 px-2.5 py-0.5 font-semibold text-[#0B6E4B]">
+                                  Fair Market
+                                </span>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
                 {proposals.map((prop) => {
                   const existingSess = sessions.find(
                     (s) =>
@@ -2002,8 +2394,8 @@ export function BuyerWorkspace({
                         </div>
                       </div>
 
-                      {/* Tactile Primary Action */}
-                      <div className="px-5 pb-5 sm:px-6 sm:pb-6">
+                      {/* Tactile Primary Action + Phase 2 Shortlist / Polite Dismiss */}
+                      <div className="space-y-2.5 px-5 pb-5 sm:px-6 sm:pb-6">
                         <button
                           type="button"
                           disabled={openingSessionBrokerId === prop.brokerId}
@@ -2034,10 +2426,53 @@ export function BuyerWorkspace({
                                 : 'Resume Private Channel'
                               : 'Open Private Channel'}
                         </button>
+
+                        <div className="grid grid-cols-2 gap-2">
+                          <button
+                            type="button"
+                            disabled={
+                              decidingProposalId === prop.id ||
+                              prop.status === 'shortlisted'
+                            }
+                            onClick={() =>
+                              void handleProposalDecision(prop.id, 'shortlisted')
+                            }
+                            className={`rounded-full px-3 py-2 text-xs font-semibold transition-all disabled:opacity-60 ${
+                              prop.status === 'shortlisted'
+                                ? 'bg-[#0E8A5F]/12 text-[#0B6E4B] ring-1 ring-[#0E8A5F]/25'
+                                : 'bg-[#F4F2ED] text-[#141517] ring-1 ring-black/[0.06] hover:bg-white'
+                            }`}
+                          >
+                            {prop.status === 'shortlisted'
+                              ? 'Shortlisted'
+                              : 'Shortlist Offer'}
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={
+                              decidingProposalId === prop.id ||
+                              prop.status === 'rejected'
+                            }
+                            onClick={() =>
+                              void handleProposalDecision(prop.id, 'rejected')
+                            }
+                            className={`rounded-full px-3 py-2 text-xs font-semibold transition-all disabled:opacity-60 ${
+                              prop.status === 'rejected'
+                                ? 'bg-[#FEF2F2] text-[#B42318] ring-1 ring-[#D92D20]/20'
+                                : 'bg-[#F4F2ED] text-[#686C74] ring-1 ring-black/[0.06] hover:bg-[#FEF2F2] hover:text-[#B42318]'
+                            }`}
+                          >
+                            {prop.status === 'rejected'
+                              ? 'Dismissed'
+                              : 'Polite Dismiss'}
+                          </button>
+                        </div>
                       </div>
                     </motion.article>
                   );
                 })}
+                </div>
               </div>
             )}
           </motion.section>
