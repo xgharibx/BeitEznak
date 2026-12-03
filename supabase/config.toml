@@ -1,0 +1,61 @@
+# Project VEIL — Supabase CLI Local & Production Configuration
+# Split-Brain Security Note:
+#   - `privacy_vault` is INTENTIONALLY EXCLUDED from PostgREST `api.schemas`
+#     so the encrypted PII vault is NEVER reachable through the public REST API.
+#   - `core_zero_pii` is listed ONLY to expose the curated read-only view
+#     `core_zero_pii.public_verified_leaderboard`; all base tables deny anon/authenticated via RLS.
+
+project_id = "project-veil"
+
+[api]
+enabled = true
+port = 54321
+schemas = ["public", "core_zero_pii"]
+extra_search_path = ["public"]
+max_rows = 1000
+
+[api.tls]
+enabled = false
+
+[db]
+port = 54322
+shadow_port = 54320
+major_version = 15
+
+[db.pooler]
+enabled = false
+port = 54329
+pool_mode = "transaction"
+default_pool_size = 20
+max_client_conn = 100
+
+[db.migrations]
+enabled = true
+schema_paths = []
+
+[db.seed]
+enabled = true
+sql_paths = ["./seed.sql"]
+
+[studio]
+enabled = true
+port = 54323
+api_url = "http://127.0.0.1"
+
+[inbucket]
+enabled = false
+
+[storage]
+enabled = false
+
+[auth]
+enabled = true
+site_url = "http://localhost:5173"
+additional_redirect_urls = ["https://localhost:5173", "http://localhost:4000"]
+jwt_expiry = 3600
+enable_refresh_token_rotation = true
+refresh_token_reuse_interval = 10
+enable_signup = false
+
+[analytics]
+enabled = false

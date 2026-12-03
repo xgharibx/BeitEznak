@@ -1,0 +1,61 @@
+# ============================================================================
+# Project VEIL — Production / Live Demo Docker Compose Stack
+#
+# Quick Start:
+#   1. Run `./scripts/launch-wizard.ps1` (or export VEIL_VAULT_MASTER_KEY — 64 hex chars)
+#   2. Live Demo Mode (default):
+#        docker compose up -d --build
+#   3. Strict Production Mode (disables demo persona header & demo shortcuts):
+#        DEMO_MODE=false docker compose up -d --build
+# ============================================================================
+
+services:
+  veil-app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: project-veil:latest
+    container_name: veil-app
+    restart: unless-stopped
+    init: true
+    ports:
+      - "${PORT:-4000}:4000"
+    environment:
+      NODE_ENV: production
+      PORT: "4000"
+      SERVE_CLIENT: "true"
+      DATA_DIR: /app/data
+      CLIENT_DIST_DIR: /app/client/dist
+      # Set DEMO_MODE=false for strict production deployments
+      DEMO_MODE: "${DEMO_MODE:-true}"
+      CORS_ORIGIN: "${CORS_ORIGIN:-http://localhost:4000}"
+      # REQUIRED: 64-character hex string (32 bytes) for AES-256-GCM Privacy Vault encryption
+      VEIL_VAULT_MASTER_KEY: "${VEIL_VAULT_MASTER_KEY:?Set VEIL_VAULT_MASTER_KEY (64 hex chars) in environment or .env}"
+      # RECOMMENDED: 32-byte secret protecting internal /api/ops/* endpoints in production
+      VEIL_OPS_ADMIN_KEY: "${VEIL_OPS_ADMIN_KEY:-}"
+      # OPTIONAL: OpenAI-compatible LLM endpoint (AI Concierge runs 100% deterministically when unset)
+      LLM_API_KEY: "${LLM_API_KEY:-}"
+      LLM_API_URL: "${LLM_API_URL:-https://api.openai.com/v1/chat/completions}"
+      LLM_MODEL: "${LLM_MODEL:-gpt-4o-mini}"
+    volumes:
+      - veil_data:/app/data
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:4000/api/health').then((r) => { if (!r.ok) process.exit(1); }).catch(() => process.exit(1));",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+volumes:
+  veil_data:
+    name: project_veil_split_brain_data

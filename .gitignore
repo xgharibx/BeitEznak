@@ -1,0 +1,44 @@
+# Dependencies
+node_modules/
+**/node_modules/
+
+# Build & compile artifacts
+dist/
+**/dist/
+build/
+**/build/
+*.tsbuildinfo
+
+# Environment & secrets (NEVER commit real secrets)
+.env
+**/.env
+.env.*
+**/.env.*
+!.env.example
+!**/.env.example
+
+# SQLite Split-Brain local database files (Core & Privacy Vault)
+*.db
+*.db-wal
+*.db-shm
+**/*.db
+**/*.db-wal
+**/*.db-shm
+
+# Logs & diagnostics
+*.log
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+coverage/
+
+# OS & editor artifacts
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Cloud & platform local state
+.vercel/
+**/.vercel/
+.supabase/
+**/.supabase/

@@ -1,0 +1,62 @@
+# ============================================================================
+# Project VEIL — Render.com 1-Click Docker Blueprint
+#
+# Deployment Instructions:
+#   1. Push this repository to GitHub (main branch).
+#   2. In Render Dashboard -> Blueprints -> New Blueprint Instance -> select repo.
+#   3. When prompted for `sync: false` secrets, enter:
+#      - VEIL_VAULT_MASTER_KEY: Generate a cryptographically random 64-hex key
+#        locally via:
+#          node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+#        WARNING: Back up this key in your password/KMS vault! Losing it makes
+#        encrypted Privacy Vault records unrecoverable.
+#      - CORS_ORIGIN: Your frontend URL (e.g. https://project-veil.vercel.app
+#        or https://project-veil-api.onrender.com).
+#      - LLM_API_KEY (optional): Leave blank for 100% deterministic AI Concierge.
+#   4. VEIL_OPS_ADMIN_KEY is auto-generated securely by Render (`generateValue: true`).
+# ============================================================================
+
+services:
+  - type: web
+    name: project-veil-api
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    region: frankfurt
+    plan: starter
+    autoDeploy: true
+    healthCheckPath: /api/health
+    disk:
+      name: veil-split-brain-data
+      mountPath: /app/data
+      sizeGB: 10
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: "4000"
+      - key: SERVE_CLIENT
+        value: "true"
+      - key: DATA_DIR
+        value: /app/data
+      - key: CLIENT_DIST_DIR
+        value: /app/client/dist
+      # Set to "true" ONLY for public sandbox / investor demos; keep "false" for live brokerage pilots
+      - key: DEMO_MODE
+        value: "false"
+      # Comma-separated allowed browser origins (e.g. https://your-app.vercel.app)
+      - key: CORS_ORIGIN
+        sync: false
+      # REQUIRED: 64-char hex key (32 bytes) for AES-256-GCM Privacy Vault encryption
+      - key: VEIL_VAULT_MASTER_KEY
+        sync: false
+      # Auto-generated 256-bit admin secret for /api/ops/* endpoints
+      - key: VEIL_OPS_ADMIN_KEY
+        generateValue: true
+      # OPTIONAL: OpenAI-compatible LLM endpoint for hybrid AI Concierge parsing
+      - key: LLM_API_KEY
+        sync: false
+      - key: LLM_API_URL
+        value: https://api.openai.com/v1/chat/completions
+      - key: LLM_MODEL
+        value: gpt-4o-mini

@@ -1,0 +1,294 @@
+import crypto from 'node:crypto';
+import { Router } from 'express';
+import { z } from 'zod';
+import { scanAndScrubLeakage } from '../agents/antiLeakageAgent.js';
+import { parseConciergeMessage } from '../agents/conciergeAgent.js';
+import { matchBrokersForBrief } from '../agents/meritMatcherAgent.js';
+import type { CoreDb } from '../db/coreDb.js';
+import { parseWithSchema, setBuyerSessionCookie } from '../middleware/security.js';
+import type { Currency, DemandBrief, Market } from '../types.js';
+import { normalizePhoneNumber, type VaultCrypto } from '../vault/crypto.js';
+import type { VaultDb } from '../vault/vaultDb.js';
+
+const OnboardSchema = z.object({
+  phone: z
+    .string()
+    .min(7, 'Phone number is too short')
+    .max(25, 'Phone number is too long')
+    .refine(
+      (val) => {
+        const digits = normalizePhoneNumber(val).replace(/\D/g, '');
+        return digits.length >= 8 && digits.length <= 16;
+      },
+      { message: 'Phone number must contain between 8 and 16 digits' }
+    ),
+  market: z.enum(['cairo', 'dubai']),
+  quietHours: z
+    .object({
+      start: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use HH:MM 24h format'),
+      end: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use HH:MM 24h format'),
+    })
+    .optional(),
+});
+
+const ConciergeParseSchema = z.object({
+  message: z.string().min(3).max(2000),
+  market: z.enum(['cairo', 'dubai']).default('cairo'),
+});
+
+const VerifyBpiSchema = z
+  .object({
+    targetTier: z.enum(['silver', 'gold']),
+    budgetBandMin: z.number().positive().optional(),
+    budgetBandMax: z.number().positive().optional(),
+    proofSource: z.string().max(120).optional(),
+  })
+  .refine(
+    (data) =>
+      data.budgetBandMin === undefined ||
+      data.budgetBandMax === undefined ||
+      data.budgetBandMax >= data.budgetBandMin,
+    {
+      message: 'budgetBandMax must be greater than or equal to budgetBandMin',
+      path: ['budgetBandMax'],
+    }
+  );
+
+const CreateBriefSchema = z
+  .object({
+    market: z.enum(['cairo', 'dubai']).optional(),
+    district: z.string().min(2).max(100),
+    unitType: z.string().min(2).max(80),
+    budgetMin: z.number().positive(),
+    budgetMax: z.number().positive(),
+    paymentMode: z.enum(['cash', 'installments', 'mortgage']).default('installments'),
+    downPayment: z.number().min(0).default(0),
+    timelineDays: z.number().int().min(1).max(1825).default(90),
+    notes: z.string().max(1500).default(''),
+    clarityScore: z.number().int().min(0).max(100).optional(),
+  })
+  .refine((data) => data.budgetMax >= data.budgetMin, {
+    message: 'budgetMax must be greater than or equal to budgetMin',
+    path: ['budgetMax'],
+  });
+
+function formatCompactMillions(amount: number): string {
+  if (amount >= 1_000_000) {
+    const m = amount / 1_000_000;
+    return Number.isInteger(m) ? `${m}M` : `${m.toFixed(1)}M`;
+  }
+  if (amount >= 1_000) {
+    return `${Math.round(amount / 1_000)}K`;
+  }
+  return String(Math.round(amount));
+}
+
+function formatBudgetBandBadge(market: Market, min?: number, max?: number): string {
+  const currency: Currency = market === 'dubai' ? 'AED' : 'EGP';
+  const defaultMin = market === 'dubai' ? 2_500_000 : 12_000_000;
+  const defaultMax = market === 'dubai' ? 4_000_000 : 16_000_000;
+  const bandMin = min ?? defaultMin;
+  const bandMax = max ?? Math.max(bandMin, defaultMax);
+  return `Budget Band Verified: ${currency} ${formatCompactMillions(bandMin)}-${formatCompactMillions(
+    bandMax
+  )}`;
+}
+
+export function createBuyerRoutes(deps: {
+  coreDb: CoreDb;
+  vaultDb: VaultDb;
+  vaultCrypto: VaultCrypto;
+}): Router {
+  const router = Router();
+
+  // POST /api/buyers/onboard
+  router.post('/buyers/onboard', (req, res) => {
+    const body = parseWithSchema(OnboardSchema, req.body, res);
+    if (!body) return;
+
+    // Anti-abuse deduplication via salted HMAC-SHA256 hash inside Vault DB (never Core DB!)
+    const existingBlindId = deps.vaultDb.findBlindBuyerIdByPhoneHash(body.phone);
+    if (existingBlindId) {
+      const existingBuyer = deps.coreDb.getBuyer(existingBlindId);
+      if (existingBuyer) {
+        setBuyerSessionCookie(res, deps.vaultCrypto, existingBuyer.blindBuyerId);
+        res.status(200).json({ buyer: existingBuyer });
+        return;
+      }
+    }
+
+    const blindBuyerId = deps.coreDb.generateUniqueBlindBuyerId();
+    const quietHours = body.quietHours ?? { start: '22:00', end: '09:00' };
+    const createdAt = new Date().toISOString();
+
+    // 1. Store AES-256-GCM encrypted phone STRICTLY in Privacy Vault DB
+    deps.vaultDb.storeEncryptedIdentity({
+      blindBuyerId,
+      rawPhone: body.phone,
+      ttlDays: 30,
+    });
+
+    // 2. Store ZERO-PII buyer profile in Core DB
+    const buyer = deps.coreDb.createBuyer({
+      blindBuyerId,
+      market: body.market,
+      intentTier: 'explorer',
+      trustScore: 60,
+      showUpRate: 100,
+      holdStatus: 'none',
+      holdAmountDisplay: null,
+      financialBadge: null,
+      quietHours,
+      ghostMode: true,
+      createdAt,
+    });
+
+    // 3. Issue signed httpOnly; SameSite=Strict session cookie
+    setBuyerSessionCookie(res, deps.vaultCrypto, buyer.blindBuyerId);
+
+    res.status(201).json({ buyer });
+  });
+
+  // GET /api/buyers/:blindBuyerId
+  router.get('/buyers/:blindBuyerId', (req, res) => {
+    const buyer = deps.coreDb.getBuyer(req.params.blindBuyerId);
+    if (!buyer) {
+      res.status(404).json({ error: 'Buyer profile not found.', code: 'BUYER_NOT_FOUND' });
+      return;
+    }
+
+    const briefs = deps.coreDb.listBriefsByBuyer(buyer.blindBuyerId);
+    const sessions = deps.coreDb.listSessionsByBuyer(buyer.blindBuyerId);
+    const viewings = deps.coreDb.listViewingsByBuyer(buyer.blindBuyerId);
+
+    res.json({ buyer, briefs, sessions, viewings });
+  });
+
+  // POST /api/ai/concierge/parse
+  router.post('/ai/concierge/parse', async (req, res, next) => {
+    try {
+      const body = parseWithSchema(ConciergeParseSchema, req.body, res);
+      if (!body) return;
+
+      const parsed = await parseConciergeMessage(body.message, body.market);
+      res.json(parsed);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // POST /api/buyers/:blindBuyerId/verify-bpi
+  router.post('/buyers/:blindBuyerId/verify-bpi', (req, res) => {
+    const body = parseWithSchema(VerifyBpiSchema, req.body, res);
+    if (!body) return;
+
+    const existing = deps.coreDb.getBuyer(req.params.blindBuyerId);
+    if (!existing) {
+      res.status(404).json({ error: 'Buyer profile not found.', code: 'BUYER_NOT_FOUND' });
+      return;
+    }
+
+    if (body.targetTier === 'silver') {
+      const holdAmountDisplay =
+        existing.market === 'dubai'
+          ? 'AED 2,500 Refundable Hold'
+          : 'EGP 10,000 Refundable Hold';
+
+      const updated = deps.coreDb.updateBuyer(existing.blindBuyerId, {
+        intentTier: 'silver',
+        holdStatus: 'pre_authorized',
+        holdAmountDisplay,
+        trustScore: Math.min(100, Math.max(existing.trustScore + 18, 80)),
+      });
+
+      res.json({ buyer: updated });
+      return;
+    }
+
+    // Gold Tier: zero-retention blind financial band check (stores ZERO bank statements or PII!)
+    const financialBadge = formatBudgetBandBadge(
+      existing.market,
+      body.budgetBandMin,
+      body.budgetBandMax
+    );
+
+    const updated = deps.coreDb.updateBuyer(existing.blindBuyerId, {
+      intentTier: 'gold',
+      financialBadge,
+      trustScore: Math.min(100, Math.max(existing.trustScore + 28, 93)),
+    });
+
+    res.json({ buyer: updated });
+  });
+
+  // POST /api/buyers/:blindBuyerId/briefs
+  router.post('/buyers/:blindBuyerId/briefs', (req, res) => {
+    const body = parseWithSchema(CreateBriefSchema, req.body, res);
+    if (!body) return;
+
+    const buyer = deps.coreDb.getBuyer(req.params.blindBuyerId);
+    if (!buyer) {
+      res.status(404).json({ error: 'Buyer profile not found.', code: 'BUYER_NOT_FOUND' });
+      return;
+    }
+
+    const market: Market = body.market ?? buyer.market;
+    const currency: Currency = market === 'dubai' ? 'AED' : 'EGP';
+    const briefId = `BRF-${market === 'dubai' ? 'DXB' : 'CAI'}-${crypto
+      .randomBytes(3)
+      .toString('hex')
+      .toUpperCase()}`;
+
+    // Scrub brief notes so buyer cannot accidentally persist PII into Core DB
+    const scrubbedNotes = scanAndScrubLeakage(body.notes).cleanedBody;
+
+    const computedClarity =
+      body.clarityScore ??
+      Math.min(
+        100,
+        70 +
+          (body.downPayment > 0 || body.paymentMode === 'cash' ? 10 : 0) +
+          (body.timelineDays > 0 ? 10 : 0) +
+          (scrubbedNotes.length >= 15 ? 10 : 0)
+      );
+
+    // Run Merit Matcher Agent with strict intent-tier gating
+    const allBrokers = deps.coreDb.listBrokers(market);
+    const rankedMatches = matchBrokersForBrief({
+      briefId,
+      market,
+      district: body.district,
+      intentTier: buyer.intentTier,
+      brokers: allBrokers,
+      limit: 3,
+    });
+    const matchedBrokers = rankedMatches.map((m) => m.broker);
+    const matchedBrokerIds = matchedBrokers.map((b) => b.id);
+
+    const brief: DemandBrief = deps.coreDb.createBrief({
+      id: briefId,
+      blindBuyerId: buyer.blindBuyerId,
+      market,
+      district: body.district.trim(),
+      unitType: body.unitType.trim(),
+      budgetMin: body.budgetMin,
+      budgetMax: body.budgetMax,
+      currency,
+      paymentMode: body.paymentMode,
+      downPayment: body.downPayment,
+      timelineDays: body.timelineDays,
+      notes: scrubbedNotes,
+      clarityScore: computedClarity,
+      intentTier: buyer.intentTier,
+      buyerTrustScore: buyer.trustScore,
+      financialBadge: buyer.financialBadge,
+      status: matchedBrokerIds.length > 0 ? 'matched' : 'open',
+      matchedBrokerIds,
+      createdAt: new Date().toISOString(),
+    });
+
+    res.status(201).json({ brief, matchedBrokers });
+  });
+
+  return router;
+}

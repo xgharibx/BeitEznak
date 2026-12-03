@@ -1,0 +1,212 @@
+name: Project VEIL CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  server-ci:
+    name: Server Build, Tests & Security Audit
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app/server
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: app/server/package-lock.json
+
+      - name: Install server dependencies
+        run: npm ci
+
+      - name: Compile TypeScript server
+        run: npm run build
+
+      - name: Run Split-Brain & API automated test suite
+        run: npm test
+
+      - name: Audit production & dev dependencies (high/critical gate)
+        run: npm audit --audit-level=high
+
+  client-ci:
+    name: Client Typecheck & Vite Build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app/client
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: app/client/package-lock.json
+
+      - name: Install client dependencies
+        run: npm ci
+
+      - name: Build React + Vite production bundle
+        run: npm run build
+
+  infra-validation:
+    name: Docker, Cloud Manifests & Supabase Split-Brain SQL Verification
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:15-alpine
+        env:
+          POSTGRES_DB: veil_ci
+          POSTGRES_USER: postgres
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres -d veil_ci"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate Dockerfile syntax & security directives
+        run: |
+          test -f Dockerfile
+          test -f .dockerignore
+          grep -q '^FROM node:24-slim' Dockerfile
+          grep -q '^USER node' Dockerfile
+          grep -q '^HEALTHCHECK ' Dockerfile
+          grep -q '^EXPOSE 4000' Dockerfile
+          docker buildx build --check .
+
+      - name: Validate docker-compose.yml configuration
+        run: |
+          EPHEMERAL_CI_KEY="$(openssl rand -hex 32)"
+          VEIL_VAULT_MASTER_KEY="$EPHEMERAL_CI_KEY" docker compose config --quiet
+
+      - name: Validate Vercel JSON & Render YAML manifests
+        run: |
+          node -e "JSON.parse(require('node:fs').readFileSync('app/client/vercel.json', 'utf8')); console.log('vercel.json valid');"
+          python3 -c "import yaml" 2>/dev/null || python3 -m pip install --quiet pyyaml
+          python3 -c "import yaml; data = yaml.safe_load(open('render.yaml')); assert data['services'][0]['healthCheckPath'] == '/api/health'; print('render.yaml valid')"
+
+      - name: Verify Supabase SQL artifacts exist
+        run: |
+          test -s supabase/config.toml
+          test -s supabase/migrations/202612030001_split_brain_init.sql
+          test -s supabase/rollbacks/202612030001_split_brain_rollback.sql
+          test -s supabase/seed.sql
+
+      - name: Execute Split-Brain PostgreSQL migration, RLS & Zero-PII assertions, and rollback
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: "5432"
+          PGUSER: postgres
+          PGDATABASE: veil_ci
+        run: |
+          command -v psql >/dev/null 2>&1 || (sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client)
+
+          # Create Supabase-compatible roles in ephemeral CI Postgres so role grants are exercised end-to-end
+          psql -v ON_ERROR_STOP=1 -c "CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN;"
+
+          # 1. Apply forward Split-Brain migration
+          psql -v ON_ERROR_STOP=1 -f supabase/migrations/202612030001_split_brain_init.sql
+
+          # 2. Apply idempotent Cairo & Dubai verified broker seed twice (verifies idempotency)
+          psql -v ON_ERROR_STOP=1 -f supabase/seed.sql
+          psql -v ON_ERROR_STOP=1 -f supabase/seed.sql
+
+          # 3. Assert Zero-PII invariant, RLS coverage on all 14 tables, strict role separation & leaderboard count
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+          DO $$
+          DECLARE
+            v_pii_cols INTEGER;
+            v_rls_disabled INTEGER;
+            v_total_tables INTEGER;
+            v_leaderboard_cnt INTEGER;
+          BEGIN
+            SELECT COUNT(*) INTO v_pii_cols
+            FROM information_schema.columns
+            WHERE table_schema = 'core_zero_pii'
+              AND lower(column_name) IN (
+                'phone', 'phone_number', 'msisdn', 'mobile', 'email',
+                'real_name', 'full_name', 'legal_name', 'legal_full_name',
+                'national_id', 'passport', 'national_id_or_passport'
+              );
+            IF v_pii_cols <> 0 THEN
+              RAISE EXCEPTION 'ZERO-PII VIOLATION: Found % forbidden PII columns in core_zero_pii', v_pii_cols;
+            END IF;
+
+            SELECT COUNT(*) INTO v_total_tables
+            FROM pg_tables
+            WHERE schemaname IN ('core_zero_pii', 'privacy_vault');
+            IF v_total_tables <> 14 THEN
+              RAISE EXCEPTION 'Expected 14 Split-Brain tables (11 core + 3 vault), found %', v_total_tables;
+            END IF;
+
+            SELECT COUNT(*) INTO v_rls_disabled
+            FROM pg_tables
+            WHERE schemaname IN ('core_zero_pii', 'privacy_vault')
+              AND rowsecurity IS DISTINCT FROM TRUE;
+            IF v_rls_disabled <> 0 THEN
+              RAISE EXCEPTION 'RLS VIOLATION: % tables do not have RLS enabled', v_rls_disabled;
+            END IF;
+
+            IF has_schema_privilege('veil_core_service', 'privacy_vault', 'USAGE') THEN
+              RAISE EXCEPTION 'ISOLATION VIOLATION: veil_core_service must have ZERO privileges on privacy_vault';
+            END IF;
+
+            IF has_schema_privilege('veil_vault_service', 'core_zero_pii', 'USAGE') THEN
+              RAISE EXCEPTION 'ISOLATION VIOLATION: veil_vault_service must have ZERO privileges on core_zero_pii';
+            END IF;
+
+            IF has_table_privilege('anon', 'core_zero_pii.buyers', 'SELECT')
+               OR has_schema_privilege('anon', 'privacy_vault', 'USAGE') THEN
+              RAISE EXCEPTION 'PUBLIC ACCESS VIOLATION: anon has unauthorized direct access';
+            END IF;
+
+            IF NOT has_table_privilege('anon', 'core_zero_pii.public_verified_leaderboard', 'SELECT') THEN
+              RAISE EXCEPTION 'Expected anon to have read-only access to public_verified_leaderboard';
+            END IF;
+
+            SELECT COUNT(*) INTO v_leaderboard_cnt FROM core_zero_pii.public_verified_leaderboard;
+            IF v_leaderboard_cnt <> 12 THEN
+              RAISE EXCEPTION 'Expected 12 seeded verified brokers on leaderboard, found %', v_leaderboard_cnt;
+            END IF;
+          END $$;
+          SELECT * FROM privacy_vault.purge_expired_routes();
+          SELECT core_zero_pii.purge_expired_idempotency_keys();
+          SQL
+
+          # 4. Execute deterministic rollback migration and verify both schemas are cleanly removed
+          psql -v ON_ERROR_STOP=1 -f supabase/rollbacks/202612030001_split_brain_rollback.sql
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+          DO $$
+          BEGIN
+            IF EXISTS (
+              SELECT 1 FROM information_schema.schemata
+              WHERE schema_name IN ('core_zero_pii', 'privacy_vault')
+            ) THEN
+              RAISE EXCEPTION 'ROLLBACK FAILED: Split-Brain schemas still exist after rollback';
+            END IF;
+          END $$;
+          SQL

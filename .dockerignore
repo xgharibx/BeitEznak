@@ -1,0 +1,44 @@
+# Exclude dependency trees and VCS metadata
+node_modules
+**/node_modules
+.git
+.gitignore
+.github
+
+# Exclude documentation, business kits, DB migrations, and local helper scripts
+docs
+pilot-kit
+supabase
+scripts
+README.md
+
+# Exclude local SQLite Split-Brain databases & WAL/SHM journals
+*.db
+**/*.db
+*.db-wal
+**/*.db-wal
+*.db-shm
+**/*.db-shm
+
+# Exclude local secrets & environment files
+.env
+**/.env
+.env.*
+**/.env.*
+
+# Exclude local build outputs (always compiled freshly inside builder stages)
+dist
+**/dist
+build
+**/build
+*.tsbuildinfo
+
+# Exclude logs, OS junk, and platform directories
+*.log
+.DS_Store
+Thumbs.db
+.vercel
+.supabase
+Dockerfile
+docker-compose.yml
+render.yaml
