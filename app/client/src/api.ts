@@ -1,4 +1,5 @@
 import type {
+  AgencyComplianceSummary,
   AuthMeResponse,
   Broker,
   BrokerBillingResponse,
@@ -15,13 +16,19 @@ import type {
   CreateBriefResponse,
   DeveloperHeatmapResponse,
   DeveloperInventoryItem,
+  DisputeCase,
+  DisputeCategory,
+  DisputeStatus,
   DoubleBlindReview,
+  EscrowEoiReservation,
   HealthResponse,
   IntentTier,
   LicenseAuthority,
   Market,
   MaskedCallResponse,
   MaskedSession,
+  MortgageOfferQuote,
+  MortgagePreApproval,
   OpsOverviewResponse,
   PaymentMode,
   Proposal,
@@ -29,6 +36,7 @@ import type {
   SendMessageResponse,
   SessionDetailResponse,
   SmartRevealResponse,
+  TransactionType,
   Viewing,
 } from './types';
 
@@ -280,6 +288,7 @@ export const api = {
     blindBuyerId: string,
     body: {
       market?: Market;
+      transactionType?: TransactionType;
       district: string;
       unitType: string;
       budgetMin: number;
@@ -625,5 +634,101 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     });
+  },
+
+  // Phase 3: Embedded Blind Mortgage Pre-Qualification (Auto-Gold)
+  quoteBlindMortgage(
+    blindBuyerId: string,
+    body: {
+      monthlyIncome: number;
+      monthlyDebt: number;
+      downPayment: number;
+      tenorYears: number;
+      employmentType: 'salaried' | 'business_owner' | 'expat_investor';
+    },
+  ): Promise<{
+    market: Market;
+    currency: 'EGP' | 'AED' | 'SAR';
+    zeroPiiAttestation: true;
+    quotes: MortgageOfferQuote[];
+    existingPreApprovals: MortgagePreApproval[];
+  }> {
+    return request(`/api/buyers/${encodeURIComponent(blindBuyerId)}/mortgage/quote`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  },
+
+  acceptBlindMortgage(
+    blindBuyerId: string,
+    body: {
+      monthlyIncome: number;
+      monthlyDebt: number;
+      downPayment: number;
+      tenorYears: number;
+      employmentType: 'salaried' | 'business_owner' | 'expat_investor';
+      bankCode: string;
+    },
+  ): Promise<{ preApproval: MortgagePreApproval; buyer: BuyerProfile }> {
+    return request(`/api/buyers/${encodeURIComponent(blindBuyerId)}/mortgage/accept`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  },
+
+  // Phase 3: Protected Escrow EOI Reservation & Buyer Closing Perks Wallet
+  createEscrowEoi(
+    sessionId: string,
+    body: { reservationAmount: number; requestLegalAudit?: boolean },
+  ): Promise<{ escrowEoi: EscrowEoiReservation }> {
+    return request(`/api/sessions/${encodeURIComponent(sessionId)}/escrow-eoi`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  },
+
+  updateEscrowEoi(
+    sessionId: string,
+    body: {
+      status?: 'escrow_locked' | 'legal_audit_active' | 'developer_allocated';
+      legalAuditRequested?: boolean;
+    },
+  ): Promise<{ escrowEoi: EscrowEoiReservation }> {
+    return request(`/api/sessions/${encodeURIComponent(sessionId)}/escrow-eoi`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    });
+  },
+
+  // Phase 3: Disputes Escalation & Ops Arbitration
+  openSessionDispute(
+    sessionId: string,
+    body: { category: DisputeCategory; summary: string },
+  ): Promise<{ dispute: DisputeCase }> {
+    return request(`/api/sessions/${encodeURIComponent(sessionId)}/disputes`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  },
+
+  resolveOpsDispute(
+    disputeId: string,
+    body: { status: Exclude<DisputeStatus, 'open'>; resolutionNote: string },
+  ): Promise<{ dispute: DisputeCase }> {
+    return request(`/api/ops/disputes/${encodeURIComponent(disputeId)}/resolve`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  },
+
+  // Phase 3: Broker 1-Click Developer Inventory Oracle Pull & Agency Compliance Radar
+  getBrokerOracleInventory(
+    brokerId: string,
+  ): Promise<{ market: Market; inventory: DeveloperInventoryItem[] }> {
+    return request(`/api/brokers/${encodeURIComponent(brokerId)}/oracle-inventory`);
+  },
+
+  getBrokerAgencyRadar(brokerId: string): Promise<{ agencyRadar: AgencyComplianceSummary }> {
+    return request(`/api/brokers/${encodeURIComponent(brokerId)}/agency-radar`);
   },
 };

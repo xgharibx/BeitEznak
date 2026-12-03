@@ -1,11 +1,18 @@
-export type Market = 'cairo' | 'dubai';
+export type Market = 'cairo' | 'dubai' | 'riyadh';
 export type IntentTier = 'explorer' | 'silver' | 'gold';
 export type BrokerTier = 'standard' | 'pro' | 'elite';
-export type Currency = 'EGP' | 'AED';
+export type Currency = 'EGP' | 'AED' | 'SAR';
 export type PaymentMode = 'cash' | 'installments' | 'mortgage';
+export type TransactionType = 'buy' | 'rent' | 'commercial';
 export type LicenseAuthority = 'GOEIC' | 'DLD_RERA' | 'REGA_FAL';
 export type BuyerAuthMode = 'ghost_key' | 'vault_phone';
 export type BrokerPlanKey = 'standard' | 'pro_compliance' | 'elite_desk';
+
+export function currencyForMarket(market: Market): Currency {
+  if (market === 'dubai') return 'AED';
+  if (market === 'riyadh') return 'SAR';
+  return 'EGP';
+}
 
 export interface BuyerProfile {
   blindBuyerId: string; // e.g. "BUY-4821"
@@ -91,6 +98,7 @@ export interface DemandBrief {
   id: string;
   blindBuyerId: string;
   market: Market;
+  transactionType?: TransactionType;
   district: string;
   unitType: string;
   budgetMin: number;
@@ -315,4 +323,110 @@ export interface LicenseValidationResult {
   authority: LicenseAuthority;
   normalizedNumber: string;
   reason: string;
+}
+
+// Phase 3 Embedded Fintech, Closing Escrow/Perks Rail, Agency Radar & Disputes/AML
+
+export interface MortgageOfferQuote {
+  bankCode: string;
+  bankName: string;
+  productName: string;
+  currency: Currency;
+  maxLoanAmount: number;
+  maxPropertyBudget: number;
+  rateAprPct: number;
+  monthlyPayment: number;
+  tenorYears: number;
+  ltvPct: number;
+  originationCommissionEstimate: number;
+  shariaCompliant: boolean;
+}
+
+export interface MortgagePreApproval {
+  id: string;
+  blindBuyerId: string;
+  market: Market;
+  currency: Currency;
+  bankCode: string;
+  bankName: string;
+  productName: string;
+  maxApprovedBudget: number;
+  monthlyPaymentEstimate: number;
+  rateAprPct: number;
+  tenorYears: number;
+  originationCommissionEstimate: number;
+  badgeLabel: string;
+  status: 'active';
+  issuedAt: string;
+}
+
+export interface EscrowEoiReservation {
+  id: string;
+  certId: string;
+  sessionId: string;
+  blindBuyerId: string;
+  brokerId: string;
+  market: Market;
+  currency: Currency;
+  unitCode: string;
+  reservationAmount: number;
+  status: 'escrow_locked' | 'legal_audit_active' | 'developer_allocated';
+  legalAuditRequested: boolean;
+  snaggingVoucherCode: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type DisputeCategory =
+  | 'bait_pricing'
+  | 'off_platform_poaching'
+  | 'viewing_no_show'
+  | 'commission_dispute';
+
+export type DisputeStatus =
+  | 'open'
+  | 'resolved_buyer_favor'
+  | 'resolved_broker_favor'
+  | 'penalty_applied';
+
+export interface DisputeCase {
+  id: string;
+  sessionId: string;
+  market: Market;
+  openedByRole: 'buyer' | 'broker';
+  blindBuyerId: string;
+  brokerId: string;
+  category: DisputeCategory;
+  summary: string;
+  status: DisputeStatus;
+  resolutionNote: string | null;
+  createdAt: string;
+  resolvedAt: string | null;
+}
+
+export interface AmlScreeningRecord {
+  certId: string;
+  sessionId: string;
+  blindBuyerId: string;
+  market: Market;
+  agreedPrice: number;
+  currency: Currency;
+  pepStatus: 'cleared';
+  sanctionsStatus: 'cleared';
+  regulatorFiling: 'Egypt FRA / EMLCU' | 'UAE GoAML DNFBP' | 'KSA SAFIU / REGA';
+  retentionYears: number;
+  screenedAt: string;
+}
+
+export interface AgencyComplianceSummary {
+  agencyName: string;
+  market: Market;
+  regulatorName: string;
+  activeAdvisorsCount: number;
+  avgMeritScore: number;
+  avgAccuracyRate: number;
+  avgResponseSlaMinutes: number;
+  totalAgencyStrikes: number;
+  fineRiskGrade: 'LOW' | 'ELEVATED' | 'CRITICAL';
+  totalClosedDeals: number;
 }

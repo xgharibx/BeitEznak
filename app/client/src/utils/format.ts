@@ -1,10 +1,12 @@
-import type { Market } from '../types';
+import type { Currency, Market } from '../types';
 
-export function getCurrencyForMarket(market: Market): 'EGP' | 'AED' {
-  return market === 'cairo' ? 'EGP' : 'AED';
+export function getCurrencyForMarket(market: Market): Currency {
+  if (market === 'dubai') return 'AED';
+  if (market === 'riyadh') return 'SAR';
+  return 'EGP';
 }
 
-export function formatMoney(amount: number | undefined | null, currency: 'EGP' | 'AED' = 'EGP'): string {
+export function formatMoney(amount: number | undefined | null, currency: Currency = 'EGP'): string {
   if (amount === undefined || amount === null || Number.isNaN(amount)) {
     return `${currency} —`;
   }
@@ -20,7 +22,7 @@ export function formatMoney(amount: number | undefined | null, currency: 'EGP' |
   return `${currency} ${amount.toLocaleString('en-US')}`;
 }
 
-export function formatExactMoney(amount: number | undefined | null, currency: 'EGP' | 'AED' = 'EGP'): string {
+export function formatExactMoney(amount: number | undefined | null, currency: Currency = 'EGP'): string {
   if (amount === undefined || amount === null || Number.isNaN(amount)) {
     return `${currency} —`;
   }

@@ -4,6 +4,8 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { evaluateDoubleBlindReview } from '../agents/meritMatcherAgent.js';
 import type {
+  AgencyComplianceSummary,
+  AmlScreeningRecord,
   Broker,
   BrokerPlanKey,
   BrokerReviewRating,
@@ -21,14 +23,20 @@ import type {
   DemandBrief,
   DemandHeatmapCluster,
   DeveloperInventoryItem,
+  DisputeCase,
+  DisputeCategory,
+  DisputeStatus,
   DoubleBlindReview,
+  EscrowEoiReservation,
   IntentTier,
   LicenseAuthority,
   Market,
   MaskedSession,
+  MortgagePreApproval,
   PaymentMode,
   Proposal,
   ProposalAuditResult,
+  TransactionType,
   Viewing,
 } from '../types.js';
 
@@ -71,6 +79,7 @@ interface RawBriefRow {
   id: string;
   blind_buyer_id: string;
   market: Market;
+  transaction_type: TransactionType | null;
   district: string;
   unit_type: string;
   budget_min: number;
@@ -254,6 +263,10 @@ function mapBrief(row: RawBriefRow): DemandBrief {
     id: row.id,
     blindBuyerId: row.blind_buyer_id,
     market: row.market,
+    transactionType:
+      row.transaction_type === 'rent' || row.transaction_type === 'commercial'
+        ? row.transaction_type
+        : 'buy',
     district: row.district,
     unitType: row.unit_type,
     budgetMin: row.budget_min,
@@ -417,7 +430,7 @@ export function createCoreDb(dbPath: string) {
     -- ZERO-PII BUYERS TABLE: Strictly NO phone, real name, email, or National ID columns!
     CREATE TABLE IF NOT EXISTS buyers (
       blind_buyer_id TEXT PRIMARY KEY,
-      market TEXT NOT NULL CHECK (market IN ('cairo', 'dubai')),
+      market TEXT NOT NULL CHECK (market IN ('cairo', 'dubai', 'riyadh')),
       intent_tier TEXT NOT NULL CHECK (intent_tier IN ('explorer', 'silver', 'gold')),
       trust_score INTEGER NOT NULL,
       show_up_rate INTEGER NOT NULL,
@@ -438,12 +451,13 @@ export function createCoreDb(dbPath: string) {
     CREATE TABLE IF NOT EXISTS demand_briefs (
       id TEXT PRIMARY KEY,
       blind_buyer_id TEXT NOT NULL,
-      market TEXT NOT NULL CHECK (market IN ('cairo', 'dubai')),
+      market TEXT NOT NULL CHECK (market IN ('cairo', 'dubai', 'riyadh')),
+      transaction_type TEXT NOT NULL DEFAULT 'buy' CHECK (transaction_type IN ('buy', 'rent', 'commercial')),
       district TEXT NOT NULL,
       unit_type TEXT NOT NULL,
       budget_min REAL NOT NULL,
       budget_max REAL NOT NULL,
-      currency TEXT NOT NULL CHECK (currency IN ('EGP', 'AED')),
+      currency TEXT NOT NULL CHECK (currency IN ('EGP', 'AED', 'SAR')),
       payment_mode TEXT NOT NULL CHECK (payment_mode IN ('cash', 'installments', 'mortgage')),
       down_payment REAL NOT NULL,
       timeline_days INTEGER NOT NULL,
@@ -462,7 +476,7 @@ export function createCoreDb(dbPath: string) {
       id TEXT PRIMARY KEY,
       name TEXT NOT NULL,
       agency_name TEXT NOT NULL,
-      market TEXT NOT NULL CHECK (market IN ('cairo', 'dubai')),
+      market TEXT NOT NULL CHECK (market IN ('cairo', 'dubai', 'riyadh')),
       districts TEXT NOT NULL,
       license_authority TEXT NOT NULL CHECK (license_authority IN ('GOEIC', 'DLD_RERA', 'REGA_FAL')),
       license_number TEXT NOT NULL,
@@ -565,7 +579,7 @@ export function createCoreDb(dbPath: string) {
       id TEXT PRIMARY KEY,
       event_type TEXT NOT NULL,
       severity TEXT NOT NULL CHECK (severity IN ('low', 'medium', 'high', 'critical')),
-      market TEXT NOT NULL CHECK (market IN ('cairo', 'dubai')),
+      market TEXT NOT NULL CHECK (market IN ('cairo', 'dubai', 'riyadh')),
       broker_id TEXT,
       session_id TEXT,
       blind_buyer_id TEXT,
@@ -581,10 +595,10 @@ export function createCoreDb(dbPath: string) {
       broker_id TEXT NOT NULL,
       broker_name TEXT NOT NULL,
       agency_name TEXT NOT NULL,
-      market TEXT NOT NULL CHECK (market IN ('cairo', 'dubai')),
+      market TEXT NOT NULL CHECK (market IN ('cairo', 'dubai', 'riyadh')),
       unit_code TEXT NOT NULL,
       agreed_price REAL NOT NULL,
-      currency TEXT NOT NULL CHECK (currency IN ('EGP', 'AED')),
+      currency TEXT NOT NULL CHECK (currency IN ('EGP', 'AED', 'SAR')),
       developer_commission_pct REAL NOT NULL,
       developer_commission_amount REAL NOT NULL,
       veil_platform_fee_amount REAL NOT NULL,
@@ -608,7 +622,7 @@ export function createCoreDb(dbPath: string) {
       plan_key TEXT NOT NULL CHECK (plan_key IN ('standard', 'pro_compliance', 'elite_desk')),
       plan_label TEXT NOT NULL,
       monthly_fee REAL NOT NULL,
-      currency TEXT NOT NULL CHECK (currency IN ('EGP', 'AED')),
+      currency TEXT NOT NULL CHECK (currency IN ('EGP', 'AED', 'SAR')),
       masked_minutes_included INTEGER NOT NULL,
       status TEXT NOT NULL DEFAULT 'active',
       updated_at TEXT NOT NULL,
@@ -619,8 +633,8 @@ export function createCoreDb(dbPath: string) {
       id TEXT PRIMARY KEY,
       cert_id TEXT NOT NULL UNIQUE,
       broker_id TEXT NOT NULL,
-      market TEXT NOT NULL CHECK (market IN ('cairo', 'dubai')),
-      currency TEXT NOT NULL CHECK (currency IN ('EGP', 'AED')),
+      market TEXT NOT NULL CHECK (market IN ('cairo', 'dubai', 'riyadh')),
+      currency TEXT NOT NULL CHECK (currency IN ('EGP', 'AED', 'SAR')),
       gross_broker_payout REAL NOT NULL,
       advance_pct REAL NOT NULL,
       advance_amount REAL NOT NULL,
@@ -635,19 +649,81 @@ export function createCoreDb(dbPath: string) {
       id TEXT PRIMARY KEY,
       developer_name TEXT NOT NULL,
       project_name TEXT NOT NULL,
-      market TEXT NOT NULL CHECK (market IN ('cairo', 'dubai')),
+      market TEXT NOT NULL CHECK (market IN ('cairo', 'dubai', 'riyadh')),
       district TEXT NOT NULL,
       unit_type TEXT NOT NULL,
       area_sqm REAL NOT NULL,
       official_price REAL NOT NULL,
-      currency TEXT NOT NULL CHECK (currency IN ('EGP', 'AED')),
+      currency TEXT NOT NULL CHECK (currency IN ('EGP', 'AED', 'SAR')),
       min_down_payment_pct REAL NOT NULL,
       max_installment_years INTEGER NOT NULL,
       delivery_year INTEGER NOT NULL,
       units_available INTEGER NOT NULL,
       verified_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS mortgage_preapprovals (
+      id TEXT PRIMARY KEY,
+      blind_buyer_id TEXT NOT NULL,
+      market TEXT NOT NULL CHECK (market IN ('cairo', 'dubai', 'riyadh')),
+      currency TEXT NOT NULL CHECK (currency IN ('EGP', 'AED', 'SAR')),
+      bank_code TEXT NOT NULL,
+      bank_name TEXT NOT NULL,
+      product_name TEXT NOT NULL,
+      max_approved_budget REAL NOT NULL,
+      monthly_payment_estimate REAL NOT NULL,
+      rate_apr_pct REAL NOT NULL,
+      tenor_years INTEGER NOT NULL,
+      origination_commission_estimate REAL NOT NULL,
+      badge_label TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'active',
+      issued_at TEXT NOT NULL,
+      FOREIGN KEY (blind_buyer_id) REFERENCES buyers(blind_buyer_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS escrow_eoi_reservations (
+      id TEXT PRIMARY KEY,
+      cert_id TEXT NOT NULL UNIQUE,
+      session_id TEXT NOT NULL UNIQUE,
+      blind_buyer_id TEXT NOT NULL,
+      broker_id TEXT NOT NULL,
+      market TEXT NOT NULL CHECK (market IN ('cairo', 'dubai', 'riyadh')),
+      currency TEXT NOT NULL CHECK (currency IN ('EGP', 'AED', 'SAR')),
+      unit_code TEXT NOT NULL,
+      reservation_amount REAL NOT NULL,
+      status TEXT NOT NULL CHECK (status IN ('escrow_locked', 'legal_audit_active', 'developer_allocated')),
+      legal_audit_requested INTEGER NOT NULL DEFAULT 0,
+      snagging_voucher_code TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      FOREIGN KEY (session_id) REFERENCES sessions(id)
+    );
+
+    CREATE TABLE IF NOT EXISTS dispute_cases (
+      id TEXT PRIMARY KEY,
+      session_id TEXT NOT NULL,
+      market TEXT NOT NULL CHECK (market IN ('cairo', 'dubai', 'riyadh')),
+      opened_by_role TEXT NOT NULL CHECK (opened_by_role IN ('buyer', 'broker')),
+      blind_buyer_id TEXT NOT NULL,
+      broker_id TEXT NOT NULL,
+      category TEXT NOT NULL CHECK (category IN ('bait_pricing', 'off_platform_poaching', 'viewing_no_show', 'commission_dispute')),
+      summary TEXT NOT NULL,
+      status TEXT NOT NULL CHECK (status IN ('open', 'resolved_buyer_favor', 'resolved_broker_favor', 'penalty_applied')),
+      resolution_note TEXT,
+      created_at TEXT NOT NULL,
+      resolved_at TEXT,
+      FOREIGN KEY (session_id) REFERENCES sessions(id)
+    );
   `);
+
+  const existingBriefCols = new Set(
+    (db.prepare('PRAGMA table_info(demand_briefs)').all() as Array<{ name: string }>).map(
+      (c) => c.name
+    )
+  );
+  if (!existingBriefCols.has('transaction_type')) {
+    db.exec("ALTER TABLE demand_briefs ADD COLUMN transaction_type TEXT NOT NULL DEFAULT 'buy'");
+  }
 
   // Non-destructive backward-compatible column migration for pre-existing local SQLite files
   const existingBuyerCols = new Set(
@@ -849,17 +925,22 @@ export function createCoreDb(dbPath: string) {
   }
 
   function createBrief(brief: DemandBrief): DemandBrief {
+    const transactionType: TransactionType =
+      brief.transactionType === 'rent' || brief.transactionType === 'commercial'
+        ? brief.transactionType
+        : 'buy';
     db.prepare(`
       INSERT INTO demand_briefs (
-        id, blind_buyer_id, market, district, unit_type,
+        id, blind_buyer_id, market, transaction_type, district, unit_type,
         budget_min, budget_max, currency, payment_mode, down_payment,
         timeline_days, notes, clarity_score, intent_tier, buyer_trust_score,
         financial_badge, status, matched_broker_ids, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       brief.id,
       brief.blindBuyerId,
       brief.market,
+      transactionType,
       brief.district,
       brief.unitType,
       brief.budgetMin,
@@ -877,7 +958,7 @@ export function createCoreDb(dbPath: string) {
       JSON.stringify(brief.matchedBrokerIds),
       brief.createdAt
     );
-    return brief;
+    return { ...brief, transactionType };
   }
 
   function getBrief(briefId: string): DemandBrief | null {
@@ -1720,6 +1801,33 @@ export function createCoreDb(dbPath: string) {
     const developerListingsCount = Number(
       (db.prepare('SELECT COUNT(*) AS cnt FROM developer_inventory').get() as { cnt: number }).cnt
     );
+    const mortgagePreApprovalsCount = Number(
+      (db.prepare('SELECT COUNT(*) AS cnt FROM mortgage_preapprovals').get() as { cnt: number }).cnt
+    );
+    const escrowEoiCount = Number(
+      (db.prepare('SELECT COUNT(*) AS cnt FROM escrow_eoi_reservations').get() as { cnt: number }).cnt
+    );
+    const openDisputesCount = Number(
+      (
+        db
+          .prepare("SELECT COUNT(*) AS cnt FROM dispute_cases WHERE status = 'open'")
+          .get() as { cnt: number }
+      ).cnt
+    );
+    const brokerSaasMrrSar = Number(
+      (
+        db
+          .prepare("SELECT COALESCE(SUM(monthly_fee), 0) AS total FROM broker_subscriptions WHERE currency = 'SAR'")
+          .get() as { total: number }
+      ).total
+    );
+    const riyadhBrokersCount = Number(
+      (
+        db
+          .prepare("SELECT COUNT(*) AS cnt FROM brokers WHERE market = 'riyadh'")
+          .get() as { cnt: number }
+      ).cnt
+    );
 
     return {
       metrics: {
@@ -1734,6 +1842,7 @@ export function createCoreDb(dbPath: string) {
         totalBrokers,
         activeBrokers,
         suspendedBrokers,
+        riyadhBrokersCount,
         activeMaskedSessions,
         burnedSessions,
         revealedDeals,
@@ -1742,10 +1851,14 @@ export function createCoreDb(dbPath: string) {
         antiLeakageRedactions,
         brokerSaasMrrEgp,
         brokerSaasMrrAed,
+        brokerSaasMrrSar,
         protectedPipelineEgp,
         protectedPipelineAed,
         referralsCompleted,
         developerListingsCount,
+        mortgagePreApprovalsCount,
+        escrowEoiCount,
+        openDisputesCount,
       },
       coreDbSample: {
         dbFile: path.basename(dbPath),
@@ -2054,6 +2167,324 @@ export function createCoreDb(dbPath: string) {
     return clusters.sort((a, b) => b.totalBuyingPower - a.totalBuyingPower);
   }
 
+  // Phase 3: Embedded Blind Mortgage Pre-Approvals
+  function createMortgagePreApproval(record: MortgagePreApproval): MortgagePreApproval {
+    db.prepare(`
+      INSERT INTO mortgage_preapprovals (
+        id, blind_buyer_id, market, currency, bank_code, bank_name, product_name,
+        max_approved_budget, monthly_payment_estimate, rate_apr_pct, tenor_years,
+        origination_commission_estimate, badge_label, status, issued_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      record.id,
+      record.blindBuyerId,
+      record.market,
+      record.currency,
+      record.bankCode,
+      record.bankName,
+      record.productName,
+      record.maxApprovedBudget,
+      record.monthlyPaymentEstimate,
+      record.rateAprPct,
+      record.tenorYears,
+      record.originationCommissionEstimate,
+      record.badgeLabel,
+      record.status,
+      record.issuedAt
+    );
+    return record;
+  }
+
+  function listMortgagePreApprovalsByBuyer(blindBuyerId: string): MortgagePreApproval[] {
+    const rows = db
+      .prepare('SELECT * FROM mortgage_preapprovals WHERE blind_buyer_id = ? ORDER BY issued_at DESC')
+      .all(blindBuyerId) as Array<{
+      id: string;
+      blind_buyer_id: string;
+      market: Market;
+      currency: Currency;
+      bank_code: string;
+      bank_name: string;
+      product_name: string;
+      max_approved_budget: number;
+      monthly_payment_estimate: number;
+      rate_apr_pct: number;
+      tenor_years: number;
+      origination_commission_estimate: number;
+      badge_label: string;
+      status: 'active';
+      issued_at: string;
+    }>;
+    return rows.map((r) => ({
+      id: r.id,
+      blindBuyerId: r.blind_buyer_id,
+      market: r.market,
+      currency: r.currency,
+      bankCode: r.bank_code,
+      bankName: r.bank_name,
+      productName: r.product_name,
+      maxApprovedBudget: r.max_approved_budget,
+      monthlyPaymentEstimate: r.monthly_payment_estimate,
+      rateAprPct: r.rate_apr_pct,
+      tenorYears: r.tenor_years,
+      originationCommissionEstimate: r.origination_commission_estimate,
+      badgeLabel: r.badge_label,
+      status: r.status,
+      issuedAt: r.issued_at,
+    }));
+  }
+
+  // Phase 3: Protected Escrow / EOI Reservation & Closing Perks Rail
+  function mapEscrowEoi(r: {
+    id: string;
+    cert_id: string;
+    session_id: string;
+    blind_buyer_id: string;
+    broker_id: string;
+    market: Market;
+    currency: Currency;
+    unit_code: string;
+    reservation_amount: number;
+    status: EscrowEoiReservation['status'];
+    legal_audit_requested: number;
+    snagging_voucher_code: string;
+    created_at: string;
+    updated_at: string;
+  }): EscrowEoiReservation {
+    return {
+      id: r.id,
+      certId: r.cert_id,
+      sessionId: r.session_id,
+      blindBuyerId: r.blind_buyer_id,
+      brokerId: r.broker_id,
+      market: r.market,
+      currency: r.currency,
+      unitCode: r.unit_code,
+      reservationAmount: r.reservation_amount,
+      status: r.status,
+      legalAuditRequested: Boolean(r.legal_audit_requested),
+      snaggingVoucherCode: r.snagging_voucher_code,
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+    };
+  }
+
+  function createEscrowEoi(record: EscrowEoiReservation): EscrowEoiReservation {
+    db.prepare(`
+      INSERT INTO escrow_eoi_reservations (
+        id, cert_id, session_id, blind_buyer_id, broker_id, market, currency,
+        unit_code, reservation_amount, status, legal_audit_requested,
+        snagging_voucher_code, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      record.id,
+      record.certId,
+      record.sessionId,
+      record.blindBuyerId,
+      record.brokerId,
+      record.market,
+      record.currency,
+      record.unitCode,
+      record.reservationAmount,
+      record.status,
+      record.legalAuditRequested ? 1 : 0,
+      record.snaggingVoucherCode,
+      record.createdAt,
+      record.updatedAt
+    );
+    return record;
+  }
+
+  function getEscrowEoiBySession(sessionId: string): EscrowEoiReservation | null {
+    const row = db
+      .prepare('SELECT * FROM escrow_eoi_reservations WHERE session_id = ? LIMIT 1')
+      .get(sessionId) as Parameters<typeof mapEscrowEoi>[0] | undefined;
+    return row ? mapEscrowEoi(row) : null;
+  }
+
+  function updateEscrowEoi(
+    sessionId: string,
+    patch: { status?: EscrowEoiReservation['status']; legalAuditRequested?: boolean }
+  ): EscrowEoiReservation | null {
+    const existing = getEscrowEoiBySession(sessionId);
+    if (!existing) return null;
+    const nextStatus = patch.status ?? existing.status;
+    const nextLegal =
+      patch.legalAuditRequested !== undefined
+        ? patch.legalAuditRequested
+        : existing.legalAuditRequested;
+    const updatedAt = new Date().toISOString();
+    db.prepare(`
+      UPDATE escrow_eoi_reservations
+      SET status = ?, legal_audit_requested = ?, updated_at = ?
+      WHERE session_id = ?
+    `).run(nextStatus, nextLegal ? 1 : 0, updatedAt, sessionId);
+    return {
+      ...existing,
+      status: nextStatus,
+      legalAuditRequested: nextLegal,
+      updatedAt,
+    };
+  }
+
+  // Phase 3: Dispute Resolution & Arbitration Desk
+  function mapDispute(r: {
+    id: string;
+    session_id: string;
+    market: Market;
+    opened_by_role: 'buyer' | 'broker';
+    blind_buyer_id: string;
+    broker_id: string;
+    category: DisputeCategory;
+    summary: string;
+    status: DisputeStatus;
+    resolution_note: string | null;
+    created_at: string;
+    resolved_at: string | null;
+  }): DisputeCase {
+    return {
+      id: r.id,
+      sessionId: r.session_id,
+      market: r.market,
+      openedByRole: r.opened_by_role,
+      blindBuyerId: r.blind_buyer_id,
+      brokerId: r.broker_id,
+      category: r.category,
+      summary: r.summary,
+      status: r.status,
+      resolutionNote: r.resolution_note,
+      createdAt: r.created_at,
+      resolvedAt: r.resolved_at,
+    };
+  }
+
+  function createDisputeCase(dispute: DisputeCase): DisputeCase {
+    db.prepare(`
+      INSERT INTO dispute_cases (
+        id, session_id, market, opened_by_role, blind_buyer_id, broker_id,
+        category, summary, status, resolution_note, created_at, resolved_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      dispute.id,
+      dispute.sessionId,
+      dispute.market,
+      dispute.openedByRole,
+      dispute.blindBuyerId,
+      dispute.brokerId,
+      dispute.category,
+      dispute.summary,
+      dispute.status,
+      dispute.resolutionNote,
+      dispute.createdAt,
+      dispute.resolvedAt
+    );
+    return dispute;
+  }
+
+  function listDisputeCases(limit = 40): DisputeCase[] {
+    const rows = db
+      .prepare('SELECT * FROM dispute_cases ORDER BY created_at DESC LIMIT ?')
+      .all(limit) as Array<Parameters<typeof mapDispute>[0]>;
+    return rows.map(mapDispute);
+  }
+
+  function listDisputeCasesBySession(sessionId: string): DisputeCase[] {
+    const rows = db
+      .prepare('SELECT * FROM dispute_cases WHERE session_id = ? ORDER BY created_at DESC')
+      .all(sessionId) as Array<Parameters<typeof mapDispute>[0]>;
+    return rows.map(mapDispute);
+  }
+
+  function resolveDisputeCase(
+    disputeId: string,
+    status: Exclude<DisputeStatus, 'open'>,
+    resolutionNote: string
+  ): DisputeCase | null {
+    const resolvedAt = new Date().toISOString();
+    const res = db
+      .prepare(`
+        UPDATE dispute_cases
+        SET status = ?, resolution_note = ?, resolved_at = ?
+        WHERE id = ?
+      `)
+      .run(status, resolutionNote.trim(), resolvedAt, disputeId);
+    if (Number(res.changes) === 0) return null;
+    const row = db
+      .prepare('SELECT * FROM dispute_cases WHERE id = ? LIMIT 1')
+      .get(disputeId) as Parameters<typeof mapDispute>[0] | undefined;
+    return row ? mapDispute(row) : null;
+  }
+
+  // Phase 3: GoAML / FRA / SAFIU Statutory Screening Queue (Zero Plaintext PII)
+  function listAmlScreeningQueue(limit = 25): AmlScreeningRecord[] {
+    const certs = listCertificates(limit);
+    return certs.map((c) => ({
+      certId: c.certId,
+      sessionId: c.sessionId,
+      blindBuyerId: c.blindBuyerId,
+      market: c.market,
+      agreedPrice: c.agreedPrice,
+      currency: c.currency,
+      pepStatus: 'cleared',
+      sanctionsStatus: 'cleared',
+      regulatorFiling:
+        c.market === 'dubai'
+          ? 'UAE GoAML DNFBP'
+          : c.market === 'riyadh'
+            ? 'KSA SAFIU / REGA'
+            : 'Egypt FRA / EMLCU',
+      retentionYears: c.retentionYears,
+      screenedAt: c.issuedAt,
+    }));
+  }
+
+  // Phase 3: Brokerage Agency Compliance & Fine-Risk Radar
+  function getAgencyComplianceSummary(brokerId: string): AgencyComplianceSummary | null {
+    const broker = getBroker(brokerId);
+    if (!broker) return null;
+    const marketBrokers = listBrokers(broker.market);
+    const agencyPeers = marketBrokers.filter(
+      (b) => b.agencyName.toLowerCase() === broker.agencyName.toLowerCase()
+    );
+    const peers = agencyPeers.length > 0 ? agencyPeers : [broker];
+    const activeAdvisorsCount = peers.filter((b) => !b.suspended).length;
+    const avgMeritScore = Math.round(
+      peers.reduce((s, b) => s + b.meritScore, 0) / peers.length
+    );
+    const avgAccuracyRate = Math.round(
+      peers.reduce((s, b) => s + b.accuracyRate, 0) / peers.length
+    );
+    const avgResponseSlaMinutes = Math.round(
+      peers.reduce((s, b) => s + b.responseSlaMinutes, 0) / peers.length
+    );
+    const totalAgencyStrikes = peers.reduce((s, b) => s + b.complianceStrikes, 0);
+    const totalClosedDeals = peers.reduce((s, b) => s + b.closedDeals, 0);
+    const fineRiskGrade =
+      totalAgencyStrikes >= 3 || peers.some((b) => b.suspended)
+        ? 'CRITICAL'
+        : totalAgencyStrikes >= 1
+          ? 'ELEVATED'
+          : 'LOW';
+
+    return {
+      agencyName: broker.agencyName,
+      market: broker.market,
+      regulatorName:
+        broker.market === 'dubai'
+          ? 'UAE Cabinet Res. 56/57 & DLD RERA'
+          : broker.market === 'riyadh'
+            ? 'KSA CST Anti-Spam & REGA FAL'
+            : 'Egypt NTRA & Law 21/2022 GOEIC',
+      activeAdvisorsCount,
+      avgMeritScore,
+      avgAccuracyRate,
+      avgResponseSlaMinutes,
+      totalAgencyStrikes,
+      fineRiskGrade,
+      totalClosedDeals,
+    };
+  }
+
   function getIdempotencyKey(key: string): {
     key: string;
     source: string;
@@ -2164,6 +2595,17 @@ export function createCoreDb(dbPath: string) {
     listDeveloperInventory,
     createDeveloperInventoryItem,
     getDeveloperDemandHeatmap,
+    createMortgagePreApproval,
+    listMortgagePreApprovalsByBuyer,
+    createEscrowEoi,
+    getEscrowEoiBySession,
+    updateEscrowEoi,
+    createDisputeCase,
+    listDisputeCases,
+    listDisputeCasesBySession,
+    resolveDisputeCase,
+    listAmlScreeningQueue,
+    getAgencyComplianceSummary,
     createSession,
     getSession,
     findOpenSession,

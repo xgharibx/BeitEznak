@@ -32,13 +32,13 @@ const PILLARS = [
     icon: PhoneOff,
     title: 'Disposable Local Switchboard',
     description:
-      'Speak with vetted advisors through ephemeral Cairo (+20 2) and Dubai (+971 4) proxy lines — with Quiet Hours and <200ms Burn the Bridge.',
+      'Speak with vetted advisors through ephemeral Cairo (+20 2), Dubai (+971 4), and Riyadh (+966 11) proxy lines — with Quiet Hours and <200ms Burn the Bridge.',
   },
   {
     icon: BadgeCheck,
     title: 'Licensed Advisors Compete on Merit',
     description:
-      'Only GOEIC and DLD RERA credentialed advisors compete for your brief, automatically audited by AI for bait pricing and contact poaching.',
+      'Only GOEIC, DLD RERA, and REGA FAL credentialed advisors compete for your brief, automatically audited by AI for bait pricing and contact poaching.',
   },
 ];
 
@@ -71,7 +71,7 @@ export function LandingView({
         <div className="relative z-10 flex flex-wrap items-center justify-between gap-3 p-5 sm:p-8">
           <div className="ios-glass inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-xs font-semibold text-[#141517]">
             <ShieldCheck className="h-3.5 w-3.5 text-[#0E8A5F]" />
-            <span>Zero-Phone-Exposure Real Estate • Cairo &amp; Dubai</span>
+            <span>Zero-Phone-Exposure Real Estate • Cairo, Dubai &amp; Riyadh</span>
           </div>
           <span
             dir="rtl"
@@ -89,8 +89,8 @@ export function LandingView({
             </h1>
             <p className="mt-4 max-w-xl text-sm leading-relaxed text-[#464A52] sm:text-base">
               Enter with <strong>zero phone number</strong> via a cryptographic Ghost Pass—or seal
-              your mobile inside our AES-256-GCM Vault. Compare AI-audited offers from licensed
-              Cairo and Dubai advisors in complete silence.
+              your mobile inside our AES-256-GCM Vault. Compare AI-audited offers &amp; blind
+              mortgage quotes across Cairo, Dubai, and Riyadh in complete silence.
             </p>
 
             {/* Primary Dual Role Gates */}
@@ -144,23 +144,33 @@ export function LandingView({
         })}
       </section>
 
-      {/* CAIRO & DUBAI ARCHITECTURAL BEACHHEAD CARDS */}
-      <section aria-label="Active luxury property markets" className="grid grid-cols-1 gap-5 md:grid-cols-2">
+      {/* CAIRO, DUBAI & RIYADH ARCHITECTURAL BEACHHEAD CARDS */}
+      <section aria-label="Active luxury property markets" className="grid grid-cols-1 gap-5 md:grid-cols-3">
         {(
           [
             {
               key: 'cairo' as const,
-              title: 'New Cairo & Fifth Settlement',
-              subtitle: 'GOEIC-licensed advisors • EGP transparent installment audits',
+              badge: 'Cairo Beachhead',
+              title: 'New Cairo & Zayed',
+              subtitle: 'GOEIC-licensed advisors • EGP installment & bait audits',
               image: '/images/cairo-villa.jpg',
               alt: 'Warm travertine luxury villa in New Cairo at golden hour',
             },
             {
               key: 'dubai' as const,
+              badge: 'Dubai Beachhead',
               title: 'Dubai Hills & Marina',
-              subtitle: 'DLD RERA-verified brokers • AED yield & service-charge checks',
+              subtitle: 'DLD RERA-verified brokers • AED yield & service checks',
               image: '/images/dubai-penthouse.jpg',
               alt: 'Sunlit Dubai luxury penthouse terrace overlooking green hills',
+            },
+            {
+              key: 'riyadh' as const,
+              badge: 'Riyadh KSA · SAR',
+              title: 'Hittin & Diriyah',
+              subtitle: 'REGA FAL-licensed advisors • SAR Sharia mortgage & ROSHN oracle',
+              image: '/images/sanctuary-hero.jpg',
+              alt: 'Warm Salmani architectural limestone villa courtyard in Riyadh',
             },
           ] as const
         ).map((city) => {
@@ -184,7 +194,7 @@ export function LandingView({
               <div className="relative z-10 flex flex-wrap items-end justify-between gap-3">
                 <div>
                   <span className="inline-flex rounded-full bg-white/88 px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-[#141517]">
-                    {city.key === 'cairo' ? 'Cairo Beachhead' : 'Dubai Beachhead'}
+                    {city.badge}
                   </span>
                   <h3 className="mt-2 font-editorial text-2xl font-medium text-white">
                     {city.title}

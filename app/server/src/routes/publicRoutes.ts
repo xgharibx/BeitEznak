@@ -35,15 +35,20 @@ export function createPublicRoutes(deps: {
         payment: deps.adapters.payment.provider,
         kyc: deps.adapters.kyc.provider,
       },
-      markets: ['cairo', 'dubai'],
+      markets: ['cairo', 'dubai', 'riyadh'],
     });
   });
 
   router.get('/public/stats', (req, res) => {
     const rawMarket = typeof req.query.market === 'string' ? req.query.market.toLowerCase() : 'all';
-    if (rawMarket !== 'cairo' && rawMarket !== 'dubai' && rawMarket !== 'all') {
+    if (
+      rawMarket !== 'cairo' &&
+      rawMarket !== 'dubai' &&
+      rawMarket !== 'riyadh' &&
+      rawMarket !== 'all'
+    ) {
       res.status(400).json({
-        error: "Invalid market parameter. Expected 'cairo', 'dubai', or 'all'.",
+        error: "Invalid market parameter. Expected 'cairo', 'dubai', 'riyadh', or 'all'.",
         code: 'INVALID_MARKET',
       });
       return;

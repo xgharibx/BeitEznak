@@ -47,14 +47,28 @@ export function DeveloperWorkspace({
   const [showPublish, setShowPublish] = useState(false);
   const [pubMarket, setPubMarket] = useState<Market>(partner.market);
   const [pubProject, setPubProject] = useState(
-    partner.market === 'cairo' ? 'Villette Sky Residences' : 'Dubai Hills Golf Point',
+    partner.market === 'cairo'
+      ? 'Villette Sky Residences'
+      : partner.market === 'riyadh'
+        ? 'ROSHN SEDRA Phase 4'
+        : 'Dubai Hills Golf Point',
   );
   const [pubDistrict, setPubDistrict] = useState(
-    partner.market === 'cairo' ? 'New Cairo' : 'Dubai Hills',
+    partner.market === 'cairo'
+      ? 'New Cairo'
+      : partner.market === 'riyadh'
+        ? 'Hittin'
+        : 'Dubai Hills',
   );
-  const [pubUnitType, setPubUnitType] = useState('3BR Apartment');
-  const [pubAreaSqm, setPubAreaSqm] = useState(partner.market === 'cairo' ? 210 : 145);
-  const [pubPrice, setPubPrice] = useState(partner.market === 'cairo' ? 15500000 : 3350000);
+  const [pubUnitType, setPubUnitType] = useState(
+    partner.market === 'riyadh' ? '4BR Villa' : '3BR Apartment',
+  );
+  const [pubAreaSqm, setPubAreaSqm] = useState(
+    partner.market === 'cairo' ? 210 : partner.market === 'riyadh' ? 320 : 145,
+  );
+  const [pubPrice, setPubPrice] = useState(
+    partner.market === 'cairo' ? 15500000 : partner.market === 'riyadh' ? 4350000 : 3350000,
+  );
   const [pubDownPct, setPubDownPct] = useState(10);
   const [pubYears, setPubYears] = useState(partner.market === 'cairo' ? 8 : 5);
   const [pubDelivery, setPubDelivery] = useState(2028);
@@ -179,7 +193,7 @@ export function DeveloperWorkspace({
               aria-label="Filter developer demand by city"
               className="inline-flex rounded-full bg-[#141517]/[0.05] p-1 text-xs"
             >
-              {(['all', 'cairo', 'dubai'] as const).map((opt) => {
+              {(['all', 'cairo', 'dubai', 'riyadh'] as const).map((opt) => {
                 const active = scope === opt;
                 return (
                   <button
@@ -412,6 +426,7 @@ export function DeveloperWorkspace({
                   >
                     <option value="cairo">Cairo (EGP)</option>
                     <option value="dubai">Dubai (AED)</option>
+                    <option value="riyadh">Riyadh (SAR)</option>
                   </select>
                 </div>
                 <div>

@@ -9,7 +9,12 @@ import {
   requireAuthenticated,
   requireRole,
 } from '../middleware/security.js';
-import type { ClientProtectionCertificate, Currency, Market } from '../types.js';
+import {
+  currencyForMarket,
+  type ClientProtectionCertificate,
+  type Currency,
+  type Market,
+} from '../types.js';
 import { safeEqualStrings, sha256Hex } from '../vault/crypto.js';
 import type { VaultDb } from '../vault/vaultDb.js';
 
@@ -70,11 +75,32 @@ const SubmitReviewSchema = z.object({
   comment: z.string().max(1000).default(''),
 });
 
+const CreateEscrowEoiSchema = z.object({
+  reservationAmount: z.number().positive(),
+  requestLegalAudit: z.boolean().default(true),
+});
+
+const UpdateEscrowEoiSchema = z.object({
+  status: z.enum(['escrow_locked', 'legal_audit_active', 'developer_allocated']).optional(),
+  legalAuditRequested: z.boolean().optional(),
+});
+
+const CreateDisputeSchema = z.object({
+  category: z.enum([
+    'bait_pricing',
+    'off_platform_poaching',
+    'viewing_no_show',
+    'commission_dispute',
+  ]),
+  summary: z.string().min(6).max(1000),
+});
+
 const MISCONDUCT_BURN_REGEX =
   /abuse|pushy|spam|harass|bait|mislead|fake|rude|leak|whatsapp|pressure|aggressive|unprofessional/i;
 
 function getMarketLocalHour(market: Market): number {
-  const timeZone = market === 'dubai' ? 'Asia/Dubai' : 'Africa/Cairo';
+  const timeZone =
+    market === 'dubai' ? 'Asia/Dubai' : market === 'riyadh' ? 'Asia/Riyadh' : 'Africa/Cairo';
   try {
     const hourStr = new Intl.DateTimeFormat('en-US', {
       hour: 'numeric',
@@ -155,7 +181,8 @@ export function createSessionRoutes(deps: {
       return;
     }
 
-    const sessionId = `SES-${brief.market === 'dubai' ? 'DXB' : 'CAI'}-${crypto
+    const prefix = brief.market === 'dubai' ? 'DXB' : brief.market === 'riyadh' ? 'RUH' : 'CAI';
+    const sessionId = `SES-${prefix}-${crypto
       .randomBytes(3)
       .toString('hex')
       .toUpperCase()}`;
@@ -214,8 +241,10 @@ export function createSessionRoutes(deps: {
 
     const viewing = deps.coreDb.getLatestViewingForSession(session.id);
     const review = deps.coreDb.getReviewBySession(session.id);
+    const escrowEoi = deps.coreDb.getEscrowEoiBySession(session.id);
+    const disputes = deps.coreDb.listDisputeCasesBySession(session.id);
 
-    res.json({ session, viewing, review });
+    res.json({ session, viewing, review, escrowEoi, disputes });
   });
 
   // POST /api/sessions/:sessionId/messages
@@ -763,7 +792,7 @@ export function createSessionRoutes(deps: {
 
     const brief = deps.coreDb.getBrief(session.briefId);
     const market: Market = brief?.market ?? 'cairo';
-    const currency: Currency = market === 'dubai' ? 'AED' : 'EGP';
+    const currency: Currency = currencyForMarket(market);
     const dateStamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
     const certId = `CERT-VEIL-${market.toUpperCase()}-${dateStamp}-${crypto
       .randomBytes(3)
@@ -794,11 +823,17 @@ export function createSessionRoutes(deps: {
             'Snagging Credit — Certified Handover Inspection (AED 4,000 Value)',
             'DLD Master Client Protection Certificate',
           ]
-        : [
-            'Legal Contract Audit — Independent Developer SPA Review (EGP 15,000 Value)',
-            'Snagging Credit — Post-Handover Engineering Inspection (EGP 20,000 Value)',
-            'Master Developer Client Protection Certificate',
-          ];
+        : market === 'riyadh'
+          ? [
+              'Legal Contract Audit — REGA / Wafi SPA Review (SAR 4,000 Value)',
+              'Snagging Credit — Certified Handover Inspection (SAR 4,500 Value)',
+              'REGA Master Client Protection Certificate',
+            ]
+          : [
+              'Legal Contract Audit — Independent Developer SPA Review (EGP 15,000 Value)',
+              'Snagging Credit — Post-Handover Engineering Inspection (EGP 20,000 Value)',
+              'Master Developer Client Protection Certificate',
+            ];
 
     const issuedAt = new Date().toISOString();
     const certificateHash = sha256Hex(
@@ -924,6 +959,159 @@ export function createSessionRoutes(deps: {
     }
 
     res.json({ review: result.review });
+  });
+
+  // POST /api/sessions/:sessionId/escrow-eoi — Phase 3 Protected Developer EOI Deposit & Closing Perks Wallet
+  router.post('/sessions/:sessionId/escrow-eoi', requireRole('buyer'), (req, res) => {
+    const body = parseWithSchema(CreateEscrowEoiSchema, req.body, res);
+    if (!body) return;
+
+    const session = deps.coreDb.getSession(String(req.params.sessionId));
+    if (!session) {
+      res.status(404).json({ error: 'Session not found.', code: 'SESSION_NOT_FOUND' });
+      return;
+    }
+
+    if (session.blindBuyerId !== req.veilActor!.actorId) {
+      res.status(403).json({
+        error: 'Forbidden. Only the owning buyer can lock an escrow EOI reservation.',
+        code: 'FORBIDDEN_RESOURCE',
+      });
+      return;
+    }
+
+    if (session.status !== 'revealed' || !session.clientProtectionCertId) {
+      res.status(400).json({
+        error: 'Complete Smart Reveal first to unlock the Protected Escrow EOI rail.',
+        code: 'SMART_REVEAL_REQUIRED',
+      });
+      return;
+    }
+
+    const existing = deps.coreDb.getEscrowEoiBySession(session.id);
+    if (existing) {
+      res.status(200).json({ escrowEoi: existing });
+      return;
+    }
+
+    const brief = deps.coreDb.getBrief(session.briefId);
+    const market: Market = brief?.market ?? 'cairo';
+    const currency: Currency = currencyForMarket(market);
+    const certs = deps.coreDb.listCertificates(100);
+    const cert = certs.find((c) => c.certId === session.clientProtectionCertId);
+    const now = new Date().toISOString();
+
+    const escrowEoi = deps.coreDb.createEscrowEoi({
+      id: `EOI-${crypto.randomBytes(3).toString('hex').toUpperCase()}`,
+      certId: session.clientProtectionCertId,
+      sessionId: session.id,
+      blindBuyerId: session.blindBuyerId,
+      brokerId: session.brokerId,
+      market,
+      currency,
+      unitCode: cert?.unitCode ?? 'RESERVED-UNIT',
+      reservationAmount: body.reservationAmount,
+      status: body.requestLegalAudit ? 'legal_audit_active' : 'escrow_locked',
+      legalAuditRequested: body.requestLegalAudit,
+      snaggingVoucherCode: `SNG-BZN-${crypto.randomBytes(3).toString('hex').toUpperCase()}`,
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    deps.coreDb.addChatMessage({
+      sessionId: session.id,
+      senderRole: 'system',
+      senderLabel: 'BeitEznak Escrow Rail',
+      body: `Protected EOI ${escrowEoi.id} locked (${currency} ${body.reservationAmount.toLocaleString('en-US')}). Independent Legal SPA Review ${
+        body.requestLegalAudit ? 'activated' : 'ready'
+      } & Snagging Voucher ${escrowEoi.snaggingVoucherCode} issued.`,
+      redacted: false,
+      redactionReason: null,
+    });
+
+    res.status(201).json({ escrowEoi });
+  });
+
+  // PATCH /api/sessions/:sessionId/escrow-eoi — Advance Closing Perks / Allocation Milestone
+  router.patch('/sessions/:sessionId/escrow-eoi', requireRole('buyer'), (req, res) => {
+    const body = parseWithSchema(UpdateEscrowEoiSchema, req.body, res);
+    if (!body) return;
+
+    const session = deps.coreDb.getSession(String(req.params.sessionId));
+    if (!session) {
+      res.status(404).json({ error: 'Session not found.', code: 'SESSION_NOT_FOUND' });
+      return;
+    }
+    if (session.blindBuyerId !== req.veilActor!.actorId) {
+      res.status(403).json({
+        error: 'Forbidden. Only the owning buyer can update this escrow reservation.',
+        code: 'FORBIDDEN_RESOURCE',
+      });
+      return;
+    }
+
+    const updated = deps.coreDb.updateEscrowEoi(session.id, body);
+    if (!updated) {
+      res.status(404).json({ error: 'Escrow EOI reservation not found.', code: 'EOI_NOT_FOUND' });
+      return;
+    }
+
+    res.json({ escrowEoi: updated });
+  });
+
+  // POST /api/sessions/:sessionId/disputes — Escalate Poaching / Bait / No-Show to Ops Arbitration Desk
+  router.post('/sessions/:sessionId/disputes', requireRole('buyer', 'broker'), (req, res) => {
+    const body = parseWithSchema(CreateDisputeSchema, req.body, res);
+    if (!body) return;
+
+    const session = deps.coreDb.getSession(String(req.params.sessionId));
+    if (!session) {
+      res.status(404).json({ error: 'Session not found.', code: 'SESSION_NOT_FOUND' });
+      return;
+    }
+
+    const actor = req.veilActor!;
+    const isParticipant =
+      (actor.role === 'buyer' && session.blindBuyerId === actor.actorId) ||
+      (actor.role === 'broker' && session.brokerId === actor.actorId);
+    if (!isParticipant) {
+      res.status(403).json({
+        error: 'Forbidden. Only session participants can file a compliance dispute.',
+        code: 'FORBIDDEN_RESOURCE',
+      });
+      return;
+    }
+
+    const brief = deps.coreDb.getBrief(session.briefId);
+    const market: Market = brief?.market ?? 'cairo';
+    const scrubbedSummary = scanAndScrubLeakage(body.summary).cleanedBody;
+
+    const dispute = deps.coreDb.createDisputeCase({
+      id: `DSP-${crypto.randomBytes(3).toString('hex').toUpperCase()}`,
+      sessionId: session.id,
+      market,
+      openedByRole: actor.role as 'buyer' | 'broker',
+      blindBuyerId: session.blindBuyerId,
+      brokerId: session.brokerId,
+      category: body.category,
+      summary: scrubbedSummary,
+      status: 'open',
+      resolutionNote: null,
+      createdAt: new Date().toISOString(),
+      resolvedAt: null,
+    });
+
+    deps.coreDb.logComplianceEvent({
+      eventType: 'manual_suspension_toggle',
+      severity: 'high',
+      market,
+      brokerId: session.brokerId,
+      sessionId: session.id,
+      blindBuyerId: session.blindBuyerId,
+      summary: `Dispute ${dispute.id} opened by ${actor.role} (${body.category}) — routed to Ops Escrow & Arbitration Desk.`,
+    });
+
+    res.status(201).json({ dispute });
   });
 
   return router;

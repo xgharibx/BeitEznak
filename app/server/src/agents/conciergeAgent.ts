@@ -1,10 +1,10 @@
-import type {
-  ConciergeParseResult,
-  Currency,
-  IntentTier,
-  Market,
-  ParsedBriefDraft,
-  PaymentMode,
+import {
+  currencyForMarket,
+  type ConciergeParseResult,
+  type IntentTier,
+  type Market,
+  type ParsedBriefDraft,
+  type PaymentMode,
 } from '../types.js';
 import { normalizeDigitsForCrypto } from '../vault/crypto.js';
 import { scanAndScrubLeakage } from './antiLeakageAgent.js';
@@ -117,6 +117,37 @@ const DISTRICT_PATTERNS: DistrictPattern[] = [
     canonical: 'Business Bay',
     market: 'dubai',
     patterns: [/business\s+bay/i, /الخليج\s*التجاري/],
+  },
+  // Riyadh (KSA) districts
+  {
+    canonical: 'Hittin',
+    market: 'riyadh',
+    patterns: [/\bhittin\b/i, /حطين/],
+  },
+  {
+    canonical: 'Diriyah',
+    market: 'riyadh',
+    patterns: [/diriyah/i, /الدرعية/, /الدرعيه/],
+  },
+  {
+    canonical: 'KAFD',
+    market: 'riyadh',
+    patterns: [/\bkafd\b/i, /king\s+abdullah\s+financial/i, /كافد/, /مركز\s*الملك\s*عبدالله\s*المالي/],
+  },
+  {
+    canonical: 'Al Olaya',
+    market: 'riyadh',
+    patterns: [/olaya/i, /العليا/],
+  },
+  {
+    canonical: 'Al Malqa',
+    market: 'riyadh',
+    patterns: [/malqa/i, /الملقا/],
+  },
+  {
+    canonical: 'Al Narjis',
+    market: 'riyadh',
+    patterns: [/narjis/i, /النرجس/, /sedra/i, /سدرة/],
   },
 ];
 
@@ -375,7 +406,7 @@ function deterministicParse(rawMessage: string, requestedMarket: Market): Concie
   const arabicMode = isPredominantlyArabic(normalized);
 
   const { district, market } = detectDistrictAndMarket(normalized, requestedMarket);
-  const currency: Currency = market === 'dubai' ? 'AED' : 'EGP';
+  const currency = currencyForMarket(market);
   const unitType = detectUnitType(normalized);
   const paymentMode = detectPaymentMode(normalized);
   const { downPayment: rawDp, downPaymentPct, textWithoutDp } =

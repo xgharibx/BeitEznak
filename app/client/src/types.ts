@@ -1,4 +1,6 @@
-export type Market = 'cairo' | 'dubai';
+export type Market = 'cairo' | 'dubai' | 'riyadh';
+export type Currency = 'EGP' | 'AED' | 'SAR';
+export type TransactionType = 'buy' | 'rent' | 'commercial';
 export type IntentTier = 'explorer' | 'silver' | 'gold';
 export type BrokerTier = 'standard' | 'pro' | 'elite';
 export type LicenseAuthority = 'GOEIC' | 'DLD_RERA' | 'REGA_FAL';
@@ -60,7 +62,7 @@ export interface BrokerSubscription {
   planKey: BrokerPlanKey;
   planLabel: string;
   monthlyFee: number;
-  currency: 'EGP' | 'AED';
+  currency: Currency;
   maskedMinutesIncluded: number;
   status: 'active';
   updatedAt: string;
@@ -70,7 +72,7 @@ export interface BrokerPlanOption {
   planKey: BrokerPlanKey;
   planLabel: string;
   monthlyFee: number;
-  currency: 'EGP' | 'AED';
+  currency: Currency;
   maskedMinutesIncluded: number;
   features: string[];
 }
@@ -80,7 +82,7 @@ export interface CommissionAdvance {
   certId: string;
   brokerId: string;
   market: Market;
-  currency: 'EGP' | 'AED';
+  currency: Currency;
   grossBrokerPayout: number;
   advancePct: number;
   advanceAmount: number;
@@ -97,7 +99,7 @@ export interface BrokerBillingResponse {
   certificates: ClientProtectionCertificate[];
   advances: CommissionAdvance[];
   totals: {
-    currency: 'EGP' | 'AED';
+    currency: Currency;
     protectedGrossPayout: number;
     advancedTotal: number;
     eligibleForAdvanceCount: number;
@@ -113,7 +115,7 @@ export interface DeveloperInventoryItem {
   unitType: string;
   areaSqm: number;
   officialPrice: number;
-  currency: 'EGP' | 'AED';
+  currency: Currency;
   minDownPaymentPct: number;
   maxInstallmentYears: number;
   deliveryYear: number;
@@ -125,7 +127,7 @@ export interface DemandHeatmapCluster {
   market: Market;
   district: string;
   unitType: string;
-  currency: 'EGP' | 'AED';
+  currency: Currency;
   activeBriefsCount: number;
   goldCount: number;
   silverCount: number;
@@ -156,11 +158,12 @@ export interface DemandBrief {
   id: string;
   blindBuyerId: string;
   market: Market;
+  transactionType?: TransactionType;
   district: string;
   unitType: string;
   budgetMin: number;
   budgetMax: number;
-  currency: 'EGP' | 'AED';
+  currency: Currency;
   paymentMode: PaymentMode;
   downPayment: number;
   timelineDays: number;
@@ -323,7 +326,7 @@ export interface ParsedConciergeBrief {
   unitType: string | null;
   budgetMin: number | null;
   budgetMax: number | null;
-  currency?: 'EGP' | 'AED';
+  currency?: Currency;
   paymentMode: PaymentMode | null;
   downPayment: number | null;
   timelineDays: number | null;
@@ -355,6 +358,8 @@ export interface SessionDetailResponse {
   session: MaskedSession;
   viewing: Viewing | null;
   review: DoubleBlindReview | null;
+  escrowEoi?: EscrowEoiReservation | null;
+  disputes?: DisputeCase[];
 }
 
 export interface SendMessageResponse {
@@ -392,7 +397,7 @@ export interface ClientProtectionCertificate {
   unitCode?: string;
   projectName?: string;
   agreedPrice?: number;
-  currency?: 'EGP' | 'AED';
+  currency?: Currency;
   developerCommissionPct?: number;
   developerCommissionAmount?: number;
   veilPlatformFeeAmount?: number;
@@ -441,7 +446,113 @@ export interface OpsOverviewResponse {
   metrics: Record<string, number | string | boolean>;
   complianceEvents: ComplianceEventRecord[];
   certificates: ClientProtectionCertificate[];
+  disputes?: DisputeCase[];
+  amlQueue?: AmlScreeningRecord[];
   coreDbSample: unknown;
   vaultDbSample: unknown;
   splitBrainVerified: boolean;
+}
+
+export interface MortgageOfferQuote {
+  bankCode: string;
+  bankName: string;
+  productName: string;
+  currency: Currency;
+  maxLoanAmount: number;
+  maxPropertyBudget: number;
+  rateAprPct: number;
+  monthlyPayment: number;
+  tenorYears: number;
+  ltvPct: number;
+  originationCommissionEstimate: number;
+  shariaCompliant: boolean;
+}
+
+export interface MortgagePreApproval {
+  id: string;
+  blindBuyerId: string;
+  market: Market;
+  currency: Currency;
+  bankCode: string;
+  bankName: string;
+  productName: string;
+  maxApprovedBudget: number;
+  monthlyPaymentEstimate: number;
+  rateAprPct: number;
+  tenorYears: number;
+  originationCommissionEstimate: number;
+  badgeLabel: string;
+  status: 'active';
+  issuedAt: string;
+}
+
+export interface EscrowEoiReservation {
+  id: string;
+  certId: string;
+  sessionId: string;
+  blindBuyerId: string;
+  brokerId: string;
+  market: Market;
+  currency: Currency;
+  unitCode: string;
+  reservationAmount: number;
+  status: 'escrow_locked' | 'legal_audit_active' | 'developer_allocated';
+  legalAuditRequested: boolean;
+  snaggingVoucherCode: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type DisputeCategory =
+  | 'bait_pricing'
+  | 'off_platform_poaching'
+  | 'viewing_no_show'
+  | 'commission_dispute';
+
+export type DisputeStatus =
+  | 'open'
+  | 'resolved_buyer_favor'
+  | 'resolved_broker_favor'
+  | 'penalty_applied';
+
+export interface DisputeCase {
+  id: string;
+  sessionId: string;
+  market: Market;
+  openedByRole: 'buyer' | 'broker';
+  blindBuyerId: string;
+  brokerId: string;
+  category: DisputeCategory;
+  summary: string;
+  status: DisputeStatus;
+  resolutionNote: string | null;
+  createdAt: string;
+  resolvedAt: string | null;
+}
+
+export interface AmlScreeningRecord {
+  certId: string;
+  sessionId: string;
+  blindBuyerId: string;
+  market: Market;
+  agreedPrice: number;
+  currency: Currency;
+  pepStatus: 'cleared';
+  sanctionsStatus: 'cleared';
+  regulatorFiling: 'Egypt FRA / EMLCU' | 'UAE GoAML DNFBP' | 'KSA SAFIU / REGA';
+  retentionYears: number;
+  screenedAt: string;
+}
+
+export interface AgencyComplianceSummary {
+  agencyName: string;
+  market: Market;
+  regulatorName: string;
+  activeAdvisorsCount: number;
+  avgMeritScore: number;
+  avgAccuracyRate: number;
+  avgResponseSlaMinutes: number;
+  totalAgencyStrikes: number;
+  fineRiskGrade: 'LOW' | 'ELEVATED' | 'CRITICAL';
+  totalClosedDeals: number;
 }

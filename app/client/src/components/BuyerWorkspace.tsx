@@ -13,8 +13,10 @@ import {
   Clock,
   Copy,
   FileCheck2,
+  Flag,
   Gift,
   KeyRound,
+  Landmark,
   Lock,
   MessageCircle,
   PauseCircle,
@@ -40,11 +42,16 @@ import type {
   ClientProtectionCertificate,
   ConciergeParseResponse,
   DemandBrief,
+  DisputeCase,
+  DisputeCategory,
   DoubleBlindReview,
+  EscrowEoiReservation,
   Market,
   MaskedSession,
+  MortgageOfferQuote,
   PaymentMode,
   Proposal,
+  TransactionType,
   Viewing,
 } from '../types';
 import {
@@ -99,6 +106,18 @@ const CONCIERGE_PRESETS: Record<
       label: 'عايز شقة غرفتين في دبي هيلز بحد أقصى 3 مليون درهم ومقدم 600 ألف',
       lang: 'AR',
       text: 'عايز شقة غرفتين في دبي هيلز بحد أقصى 3 مليون درهم ومقدم 600 ألف',
+    },
+  ],
+  riyadh: [
+    {
+      label: 'ابحث عن فيلا 4 غرف في حطين بميزانية 4 مليون ريال خلال شهرين',
+      lang: 'AR',
+      text: 'ابحث عن فيلا 4 غرف في حطين بميزانية 4 مليون ريال بمقدم 800 ألف خلال شهرين',
+    },
+    {
+      label: '4BR Villa in Diriyah or Hittin under 4.8M SAR, mortgage ready',
+      lang: 'EN',
+      text: '4BR Villa in Hittin Riyadh budget 3.8M to 4.8M SAR, 900k down payment, mortgage within 60 days',
     },
   ],
 };
@@ -254,20 +273,30 @@ export function BuyerWorkspace({
   const [parsingConcierge, setParsingConcierge] = useState(false);
   const [conciergeResult, setConciergeResult] =
     useState<ConciergeParseResponse | null>(null);
+  const [draftTransactionType, setDraftTransactionType] =
+    useState<TransactionType>('buy');
   const [draftDistrict, setDraftDistrict] = useState(
-    market === 'cairo' ? 'New Cairo' : 'Dubai Hills Estate',
+    market === 'cairo'
+      ? 'New Cairo'
+      : market === 'riyadh'
+        ? 'Hittin'
+        : 'Dubai Hills Estate',
   );
   const [draftUnitType, setDraftUnitType] = useState(
-    market === 'cairo' ? '3BR Apartment' : '2BR Apartment',
+    market === 'cairo'
+      ? '3BR Apartment'
+      : market === 'riyadh'
+        ? '4BR Villa'
+        : '2BR Apartment',
   );
   const [draftBudgetMin, setDraftBudgetMin] = useState(
-    market === 'cairo' ? 11000000 : 2400000,
+    market === 'cairo' ? 11000000 : market === 'riyadh' ? 3600000 : 2400000,
   );
   const [draftBudgetMax, setDraftBudgetMax] = useState(
-    market === 'cairo' ? 14000000 : 3200000,
+    market === 'cairo' ? 14000000 : market === 'riyadh' ? 4800000 : 3200000,
   );
   const [draftDownPayment, setDraftDownPayment] = useState(
-    market === 'cairo' ? 2000000 : 650000,
+    market === 'cairo' ? 2000000 : market === 'riyadh' ? 900000 : 650000,
   );
   const [draftPaymentMode, setDraftPaymentMode] =
     useState<PaymentMode>('installments');
@@ -360,22 +389,89 @@ export function BuyerWorkspace({
   const [copiedRefCode, setCopiedRefCode] = useState(false);
   const [decidingProposalId, setDecidingProposalId] = useState<string | null>(null);
 
+  // Phase 3: Embedded Blind Mortgage Pre-Qualification (Auto-Gold)
+  const [showMortgageDrawer, setShowMortgageDrawer] = useState(false);
+  const [mtgIncome, setMtgIncome] = useState(
+    market === 'cairo' ? 350000 : market === 'riyadh' ? 55000 : 48000,
+  );
+  const [mtgDebt, setMtgDebt] = useState(
+    market === 'cairo' ? 20000 : market === 'riyadh' ? 4000 : 3500,
+  );
+  const [mtgDownPayment, setMtgDownPayment] = useState(
+    market === 'cairo' ? 3000000 : market === 'riyadh' ? 850000 : 650000,
+  );
+  const [mtgTenorYears, setMtgTenorYears] = useState(15);
+  const [mtgEmployment, setMtgEmployment] = useState<
+    'salaried' | 'business_owner' | 'expat_investor'
+  >('salaried');
+  const [quotingMortgage, setQuotingMortgage] = useState(false);
+  const [mortgageQuotes, setMortgageQuotes] = useState<MortgageOfferQuote[]>([]);
+  const [acceptingBankCode, setAcceptingBankCode] = useState<string | null>(null);
+
+  // Phase 3: Protected Escrow EOI & Disputes Desk
+  const [sessionEscrowEoi, setSessionEscrowEoi] =
+    useState<EscrowEoiReservation | null>(null);
+  const [sessionDisputes, setSessionDisputes] = useState<DisputeCase[]>([]);
+  const [eoiAmount, setEoiAmount] = useState(
+    market === 'cairo' ? 100000 : market === 'riyadh' ? 25000 : 25000,
+  );
+  const [lockingEoi, setLockingEoi] = useState(false);
+  const [showDisputeForm, setShowDisputeForm] = useState(false);
+  const [disputeCategory, setDisputeCategory] =
+    useState<DisputeCategory>('bait_pricing');
+  const [disputeSummary, setDisputeSummary] = useState('');
+  const [submittingDispute, setSubmittingDispute] = useState(false);
+
   const activeMarket: Market = buyer?.market ?? market;
   const currency = getCurrencyForMarket(activeMarket);
 
   // Sync defaults when authenticated buyer or market changes
   useEffect(() => {
-    setGoldBandMin(market === 'cairo' ? 12000000 : 2500000);
-    setGoldBandMax(market === 'cairo' ? 16000000 : 3500000);
+    setGoldBandMin(
+      market === 'cairo' ? 12000000 : market === 'riyadh' ? 3500000 : 2500000,
+    );
+    setGoldBandMax(
+      market === 'cairo' ? 16000000 : market === 'riyadh' ? 5000000 : 3500000,
+    );
     setBpiMessage(null);
     setShowGoldDrawer(false);
+    setShowMortgageDrawer(false);
+    setMortgageQuotes([]);
+    setMtgIncome(
+      market === 'cairo' ? 350000 : market === 'riyadh' ? 55000 : 48000,
+    );
+    setMtgDebt(
+      market === 'cairo' ? 20000 : market === 'riyadh' ? 4000 : 3500,
+    );
+    setMtgDownPayment(
+      market === 'cairo' ? 3000000 : market === 'riyadh' ? 850000 : 650000,
+    );
+    setEoiAmount(market === 'cairo' ? 100000 : 25000);
     setConciergeInput(CONCIERGE_PRESETS[market][0].text);
     setConciergeResult(null);
-    setDraftDistrict(market === 'cairo' ? 'New Cairo' : 'Dubai Hills Estate');
-    setDraftUnitType(market === 'cairo' ? '3BR Apartment' : '2BR Apartment');
-    setDraftBudgetMin(market === 'cairo' ? 11000000 : 2400000);
-    setDraftBudgetMax(market === 'cairo' ? 14000000 : 3200000);
-    setDraftDownPayment(market === 'cairo' ? 2000000 : 650000);
+    setDraftDistrict(
+      market === 'cairo'
+        ? 'New Cairo'
+        : market === 'riyadh'
+          ? 'Hittin'
+          : 'Dubai Hills Estate',
+    );
+    setDraftUnitType(
+      market === 'cairo'
+        ? '3BR Apartment'
+        : market === 'riyadh'
+          ? '4BR Villa'
+          : '2BR Apartment',
+    );
+    setDraftBudgetMin(
+      market === 'cairo' ? 11000000 : market === 'riyadh' ? 3600000 : 2400000,
+    );
+    setDraftBudgetMax(
+      market === 'cairo' ? 14000000 : market === 'riyadh' ? 4800000 : 3200000,
+    );
+    setDraftDownPayment(
+      market === 'cairo' ? 2000000 : market === 'riyadh' ? 800000 : 650000,
+    );
     setDraftNotes('');
     setPublishedMatch(null);
     setSelectedBriefId(null);
@@ -385,15 +481,29 @@ export function BuyerWorkspace({
     setCallSheet(null);
     setIssuedCertificate(null);
     setRevealLegalName(
-      market === 'cairo' ? 'Karim El-Masry' : 'Tariq Al-Mansoori',
+      market === 'cairo'
+        ? 'Karim El-Masry'
+        : market === 'riyadh'
+          ? 'Faisal Al-Qahtani'
+          : 'Tariq Al-Mansoori',
     );
     setRevealNationalId(
-      market === 'cairo' ? '29104120102847' : '784-1990-4821903-1',
+      market === 'cairo'
+        ? '29104120102847'
+        : market === 'riyadh'
+          ? '1092481029'
+          : '784-1990-4821903-1',
     );
     setRevealUnitCode(
-      market === 'cairo' ? 'MV-ICITY-B4-302' : 'DHE-PARK-1104',
+      market === 'cairo'
+        ? 'MV-ICITY-B4-302'
+        : market === 'riyadh'
+          ? 'ROSHN-SEDRA-V14'
+          : 'DHE-PARK-1104',
     );
-    setRevealAgreedPrice(market === 'cairo' ? 13200000 : 2950000);
+    setRevealAgreedPrice(
+      market === 'cairo' ? 13200000 : market === 'riyadh' ? 4200000 : 2950000,
+    );
   }, [market, authenticatedBuyerId]);
 
   const loadBuyerWorkspace = useCallback(async (id: string) => {
@@ -476,6 +586,8 @@ export function BuyerWorkspace({
       setActiveSession(detail.session);
       setSessionViewing(detail.viewing ?? null);
       setSessionReview(detail.review ?? null);
+      setSessionEscrowEoi(detail.escrowEoi ?? null);
+      setSessionDisputes(detail.disputes ?? []);
       if (detail.viewing?.projectName) {
         setViewingProject(detail.viewing.projectName);
       }
@@ -660,6 +772,134 @@ export function BuyerWorkspace({
     }
   };
 
+  const handleQuoteMortgage = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!buyer) return;
+    setQuotingMortgage(true);
+    try {
+      const res = await api.quoteBlindMortgage(buyer.blindBuyerId, {
+        monthlyIncome: Number(mtgIncome),
+        monthlyDebt: Number(mtgDebt),
+        downPayment: Number(mtgDownPayment),
+        tenorYears: Number(mtgTenorYears),
+        employmentType: mtgEmployment,
+      });
+      setMortgageQuotes(res.quotes);
+    } catch (err) {
+      setActionBanner({
+        tone: 'err',
+        text: err instanceof Error ? err.message : 'Unable to evaluate blind mortgage.',
+      });
+    } finally {
+      setQuotingMortgage(false);
+    }
+  };
+
+  const handleAcceptMortgage = async (bankCode: string) => {
+    if (!buyer) return;
+    setAcceptingBankCode(bankCode);
+    try {
+      const res = await api.acceptBlindMortgage(buyer.blindBuyerId, {
+        monthlyIncome: Number(mtgIncome),
+        monthlyDebt: Number(mtgDebt),
+        downPayment: Number(mtgDownPayment),
+        tenorYears: Number(mtgTenorYears),
+        employmentType: mtgEmployment,
+        bankCode,
+      });
+      setBuyer(res.buyer);
+      setShowMortgageDrawer(false);
+      setActionBanner({
+        tone: 'ok',
+        text: `Blind Mortgage Pre-Qualification issued (${res.preApproval.badgeLabel}). Upgraded to Gold Priority automatically!`,
+      });
+      await loadBuyerWorkspace(buyer.blindBuyerId);
+      onDataMutated?.();
+    } catch (err) {
+      setActionBanner({
+        tone: 'err',
+        text: err instanceof Error ? err.message : 'Could not activate mortgage pre-approval.',
+      });
+    } finally {
+      setAcceptingBankCode(null);
+    }
+  };
+
+  const handleLockEscrowEoi = async () => {
+    if (!activeSession) return;
+    setLockingEoi(true);
+    try {
+      const res = await api.createEscrowEoi(activeSession.id, {
+        reservationAmount: Number(eoiAmount),
+        requestLegalAudit: true,
+      });
+      setSessionEscrowEoi(res.escrowEoi);
+      await loadSessionDetail(activeSession.id);
+      setActionBanner({
+        tone: 'ok',
+        text: `Protected EOI ${res.escrowEoi.id} locked. Free Legal SPA Review activated & Snagging Voucher ${res.escrowEoi.snaggingVoucherCode} issued.`,
+      });
+      onDataMutated?.();
+    } catch (err) {
+      setActionBanner({
+        tone: 'err',
+        text: err instanceof Error ? err.message : 'Could not lock Escrow EOI.',
+      });
+    } finally {
+      setLockingEoi(false);
+    }
+  };
+
+  const handleAdvanceEoiAllocation = async () => {
+    if (!activeSession) return;
+    setLockingEoi(true);
+    try {
+      const res = await api.updateEscrowEoi(activeSession.id, {
+        status: 'developer_allocated',
+      });
+      setSessionEscrowEoi(res.escrowEoi);
+      setActionBanner({
+        tone: 'ok',
+        text: `Unit ${res.escrowEoi.unitCode} confirmed Developer Allocated under BeitEznak Protection.`,
+      });
+      onDataMutated?.();
+    } catch (err) {
+      setActionBanner({
+        tone: 'err',
+        text: err instanceof Error ? err.message : 'Could not update EOI milestone.',
+      });
+    } finally {
+      setLockingEoi(false);
+    }
+  };
+
+  const handleOpenDispute = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeSession || !disputeSummary.trim()) return;
+    setSubmittingDispute(true);
+    try {
+      const res = await api.openSessionDispute(activeSession.id, {
+        category: disputeCategory,
+        summary: disputeSummary.trim(),
+      });
+      setSessionDisputes((prev) => [res.dispute, ...prev]);
+      setDisputeSummary('');
+      setShowDisputeForm(false);
+      setActionBanner({
+        tone: 'warn',
+        text: `Compliance dispute ${res.dispute.id} logged and routed to the Ops Escrow & Arbitration Desk.`,
+      });
+      onDataMutated?.();
+    } catch (err) {
+      setActionBanner({
+        tone: 'err',
+        text: err instanceof Error ? err.message : 'Unable to submit dispute.',
+      });
+    } finally {
+      setSubmittingDispute(false);
+    }
+  };
+
   const handleVerifyBpi = async (targetTier: 'silver' | 'gold') => {
     if (!buyer) return;
     setBpiBusy(targetTier);
@@ -738,6 +978,7 @@ export function BuyerWorkspace({
     try {
       const res = await api.createBuyerBrief(buyer.blindBuyerId, {
         market: buyer.market,
+        transactionType: draftTransactionType,
         district: draftDistrict.trim(),
         unitType: draftUnitType.trim(),
         budgetMin: Number(draftBudgetMin),
@@ -1057,7 +1298,12 @@ export function BuyerWorkspace({
     ];
   }, [sessionCertificate]);
 
-  const silverHoldLabel = activeMarket === 'cairo' ? 'EGP 10,000' : 'AED 2,500';
+  const silverHoldLabel =
+    activeMarket === 'cairo'
+      ? 'EGP 10,000'
+      : activeMarket === 'riyadh'
+        ? 'SAR 2,500'
+        : 'AED 2,500';
   const propertyHeroImage =
     activeMarket === 'cairo'
       ? '/images/cairo-villa.jpg'
@@ -1438,7 +1684,189 @@ export function BuyerWorkspace({
                     }`}
                   />
                 </button>
+
+                {/* Phase 3: 1-Tap Blind Mortgage Pre-Qualification -> Auto-Gold */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowMortgageDrawer((v) => !v);
+                    setShowGoldDrawer(false);
+                  }}
+                  className="ios-card inline-flex items-center gap-2.5 rounded-2xl px-4 py-2.5 text-left text-[#141517] transition-all hover:bg-white active:scale-[0.98]"
+                >
+                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#141517] text-[#34D399]">
+                    <Landmark className="h-3.5 w-3.5" />
+                  </span>
+                  <div className="leading-tight">
+                    <div className="text-xs font-semibold">Blind Mortgage</div>
+                    <div className="mt-0.5 text-[11px] text-[#686C74]">
+                      Zero-PII Pre-Qual → Gold
+                    </div>
+                  </div>
+                </button>
               </div>
+
+              {/* Phase 3 Blind Mortgage Underwriting Drawer */}
+              <AnimatePresence>
+                {showMortgageDrawer && (
+                  <motion.div
+                    initial={{ opacity: 0, height: 0, y: -6 }}
+                    animate={{ opacity: 1, height: 'auto', y: 0 }}
+                    exit={{ opacity: 0, height: 0, y: -6 }}
+                    transition={{ duration: 0.25, ease: EASE_IOS }}
+                    className="overflow-hidden"
+                  >
+                    <div className="ios-card space-y-4 rounded-[22px] p-4 sm:p-5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <div className="text-xs font-semibold text-[#141517]">
+                            Zero-PII Blind Mortgage Pre-Qualification ({currency})
+                          </div>
+                          <p className="mt-0.5 text-[11px] text-[#686C74]">
+                            Compare anonymous bank terms with zero bank statements or phone sharing.
+                            Accepting upgrades your pass directly to Gold Priority.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setShowMortgageDrawer(false)}
+                          className="rounded-full p-1 text-[#686C74] hover:bg-black/5"
+                        >
+                          <X className="h-4 w-4" />
+                        </button>
+                      </div>
+
+                      <form
+                        onSubmit={handleQuoteMortgage}
+                        className="grid grid-cols-2 gap-3 sm:grid-cols-5"
+                      >
+                        <div>
+                          <label className="block text-[11px] font-medium text-[#686C74]">
+                            Monthly Income
+                          </label>
+                          <input
+                            type="number"
+                            min={1000}
+                            value={mtgIncome}
+                            onChange={(e) => setMtgIncome(Number(e.target.value))}
+                            className="ios-inset mt-1 w-full rounded-xl px-3 py-2 text-xs tabular-nums"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-medium text-[#686C74]">
+                            Monthly Debt
+                          </label>
+                          <input
+                            type="number"
+                            min={0}
+                            value={mtgDebt}
+                            onChange={(e) => setMtgDebt(Number(e.target.value))}
+                            className="ios-inset mt-1 w-full rounded-xl px-3 py-2 text-xs tabular-nums"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-medium text-[#686C74]">
+                            Down Payment
+                          </label>
+                          <input
+                            type="number"
+                            min={10000}
+                            value={mtgDownPayment}
+                            onChange={(e) => setMtgDownPayment(Number(e.target.value))}
+                            className="ios-inset mt-1 w-full rounded-xl px-3 py-2 text-xs tabular-nums"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-medium text-[#686C74]">
+                            Tenor / Profile
+                          </label>
+                          <select
+                            value={mtgEmployment}
+                            onChange={(e) =>
+                              setMtgEmployment(
+                                e.target.value as 'salaried' | 'business_owner' | 'expat_investor',
+                              )
+                            }
+                            className="ios-inset mt-1 w-full rounded-xl px-2.5 py-2 text-xs"
+                          >
+                            <option value="salaried">Salaried ({mtgTenorYears}y)</option>
+                            <option value="business_owner">Business Owner</option>
+                            <option value="expat_investor">Expat Investor</option>
+                          </select>
+                        </div>
+                        <div className="col-span-2 flex items-end sm:col-span-1">
+                          <button
+                            type="submit"
+                            disabled={quotingMortgage}
+                            className="w-full rounded-full bg-[#141517] px-4 py-2 text-xs font-semibold text-white hover:bg-[#23252A] disabled:opacity-50"
+                          >
+                            {quotingMortgage ? 'Evaluating…' : 'Get Bank Quotes'}
+                          </button>
+                        </div>
+                      </form>
+
+                      <div className="flex items-center gap-2 text-[11px] text-[#686C74]">
+                        <span>Tenor:</span>
+                        {[10, 15, 20].map((yrs) => (
+                          <button
+                            key={yrs}
+                            type="button"
+                            onClick={() => setMtgTenorYears(yrs)}
+                            className={`rounded-full px-2.5 py-0.5 font-semibold ${
+                              mtgTenorYears === yrs
+                                ? 'bg-[#141517] text-white'
+                                : 'bg-[#F4F2ED] text-[#4E525A]'
+                            }`}
+                          >
+                            {yrs} yrs
+                          </button>
+                        ))}
+                      </div>
+
+                      {mortgageQuotes.length > 0 && (
+                        <div className="grid grid-cols-1 gap-2.5 md:grid-cols-3">
+                          {mortgageQuotes.map((q) => (
+                            <div
+                              key={q.bankCode}
+                              className="flex flex-col justify-between rounded-2xl bg-[#FAF9F6] p-3.5 ring-1 ring-black/[0.06]"
+                            >
+                              <div>
+                                <div className="flex items-center justify-between gap-1">
+                                  <span className="text-xs font-semibold text-[#141517]">
+                                    {q.bankName}
+                                  </span>
+                                  {q.shariaCompliant && (
+                                    <span className="rounded-full bg-[#0E8A5F]/10 px-2 py-0.5 text-[10px] font-semibold text-[#0B6E4B]">
+                                      Islamic
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="mt-1.5 text-lg font-semibold tabular-nums text-[#141517]">
+                                  {formatMoney(q.maxPropertyBudget, q.currency)}
+                                </div>
+                                <div className="text-[11px] text-[#686C74] tabular-nums">
+                                  {q.rateAprPct}% APR · {q.ltvPct}% LTV ·{' '}
+                                  {formatMoney(q.monthlyPayment, q.currency)}/mo
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                disabled={acceptingBankCode !== null}
+                                onClick={() => void handleAcceptMortgage(q.bankCode)}
+                                className="mt-3 w-full rounded-full bg-[#0E8A5F] py-1.5 text-[11px] font-semibold text-white hover:bg-[#0B734F] disabled:opacity-50"
+                              >
+                                {acceptingBankCode === q.bankCode
+                                  ? 'Activating…'
+                                  : 'Accept & Unlock Gold'}
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
 
               <AnimatePresence>
                 {showGoldDrawer && (
@@ -1610,8 +2038,30 @@ export function BuyerWorkspace({
             className="mx-auto max-w-3xl space-y-6"
           >
             <div className="text-center">
+              <div className="mb-3 inline-flex rounded-full bg-[#141517]/[0.05] p-1 text-xs">
+                {(
+                  [
+                    { key: 'buy', label: 'Buy Residence' },
+                    { key: 'rent', label: 'Luxury Rent' },
+                    { key: 'commercial', label: 'Commercial Office' },
+                  ] as const
+                ).map((t) => (
+                  <button
+                    key={t.key}
+                    type="button"
+                    onClick={() => setDraftTransactionType(t.key)}
+                    className={`rounded-full px-3.5 py-1 font-semibold transition-all ${
+                      draftTransactionType === t.key
+                        ? 'bg-white text-[#141517] shadow-ios-sm'
+                        : 'text-[#686C74] hover:text-[#141517]'
+                    }`}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
               <h2 className="font-editorial text-2xl font-medium tracking-tight text-[#141517] sm:text-3xl">
-                Describe the home you are searching for
+                Describe the property you are searching for
               </h2>
               <p className="mt-1.5 text-sm text-[#686C74]">
                 Write naturally in English or Arabic. We structure your
@@ -3233,6 +3683,72 @@ export function BuyerWorkspace({
                               ))}
                             </ul>
                           </div>
+
+                          {/* Phase 3: Protected Escrow EOI Reservation Rail & Snagging Voucher */}
+                          <div className="rounded-2xl bg-white/85 p-4 ring-1 ring-[#141517]/10">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-semibold text-[#141517]">
+                                Protected Escrow EOI &amp; Closing Wallet
+                              </span>
+                              {sessionEscrowEoi && (
+                                <span className="rounded-full bg-[#0E8A5F]/12 px-2.5 py-0.5 text-[10px] font-semibold uppercase text-[#0B6E4B]">
+                                  {sessionEscrowEoi.status.replace(/_/g, ' ')}
+                                </span>
+                              )}
+                            </div>
+
+                            {sessionEscrowEoi ? (
+                              <div className="mt-2.5 space-y-2 text-xs">
+                                <div className="flex flex-wrap items-center justify-between gap-2 text-[#4E525A] tabular-nums">
+                                  <span>EOI Reference: {sessionEscrowEoi.id}</span>
+                                  <strong className="text-[#141517]">
+                                    {formatMoney(
+                                      sessionEscrowEoi.reservationAmount,
+                                      sessionEscrowEoi.currency,
+                                    )}{' '}
+                                    Escrowed
+                                  </strong>
+                                </div>
+                                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[#FAF9F6] px-3 py-2 font-mono text-[11px] text-[#0B6E4B]">
+                                  <span>Snagging Voucher</span>
+                                  <strong>{sessionEscrowEoi.snaggingVoucherCode}</strong>
+                                </div>
+                                {sessionEscrowEoi.status !== 'developer_allocated' && (
+                                  <button
+                                    type="button"
+                                    disabled={lockingEoi}
+                                    onClick={() => void handleAdvanceEoiAllocation()}
+                                    className="w-full rounded-full bg-[#141517] py-2 text-xs font-semibold text-white hover:bg-[#23252A] disabled:opacity-50"
+                                  >
+                                    {lockingEoi
+                                      ? 'Confirming…'
+                                      : 'Confirm Developer Unit Allocation'}
+                                  </button>
+                                )}
+                              </div>
+                            ) : (
+                              <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                                <input
+                                  type="number"
+                                  min={1000}
+                                  value={eoiAmount}
+                                  onChange={(e) => setEoiAmount(Number(e.target.value))}
+                                  aria-label="Escrow EOI reservation deposit"
+                                  className="ios-inset w-36 rounded-xl px-3 py-1.5 text-xs tabular-nums text-[#141517]"
+                                />
+                                <button
+                                  type="button"
+                                  disabled={lockingEoi}
+                                  onClick={() => void handleLockEscrowEoi()}
+                                  className="flex-1 rounded-full bg-[#141517] px-4 py-2 text-xs font-semibold text-white hover:bg-[#23252A] disabled:opacity-50"
+                                >
+                                  {lockingEoi
+                                    ? 'Locking Escrow…'
+                                    : `Lock Protected EOI (${currency})`}
+                                </button>
+                              </div>
+                            )}
+                          </div>
                         </div>
                       </motion.div>
                     ) : (
@@ -3306,22 +3822,87 @@ export function BuyerWorkspace({
                         parties submit — eliminating retaliatory scores.
                       </p>
                     </div>
-                    {sessionReview && (
-                      <span
-                        className={`rounded-full px-3 py-1 text-xs font-semibold ${
-                          sessionReview.revealed
-                            ? 'bg-[#0E8A5F]/10 text-[#0B6E4B] ring-1 ring-[#0E8A5F]/20'
-                            : 'bg-[#B68938]/12 text-[#8A631D] ring-1 ring-[#B68938]/25'
-                        }`}
+                    <div className="flex flex-wrap items-center gap-2">
+                      {sessionReview && (
+                        <span
+                          className={`rounded-full px-3 py-1 text-xs font-semibold ${
+                            sessionReview.revealed
+                              ? 'bg-[#0E8A5F]/10 text-[#0B6E4B] ring-1 ring-[#0E8A5F]/20'
+                              : 'bg-[#B68938]/12 text-[#8A631D] ring-1 ring-[#B68938]/25'
+                          }`}
+                        >
+                          {sessionReview.revealed
+                            ? 'Mutually Revealed'
+                            : sessionReview.buyerSubmitted
+                              ? 'Sealed — Awaiting Advisor'
+                              : 'Awaiting Your Rating'}
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setShowDisputeForm((v) => !v)}
+                        className="inline-flex items-center gap-1.5 rounded-full bg-[#FEF2F2] px-3.5 py-1.5 text-xs font-semibold text-[#B42318] ring-1 ring-[#D92D20]/20 hover:bg-[#FEE4E2]"
                       >
-                        {sessionReview.revealed
-                          ? 'Mutually Revealed'
-                          : sessionReview.buyerSubmitted
-                            ? 'Sealed — Awaiting Advisor'
-                            : 'Awaiting Your Rating'}
-                      </span>
-                    )}
+                        <Flag className="h-3.5 w-3.5" />
+                        <span>
+                          {showDisputeForm ? 'Cancel Report' : 'Report Bait / Poaching Dispute'}
+                        </span>
+                      </button>
+                    </div>
                   </div>
+
+                  {showDisputeForm && (
+                    <form
+                      onSubmit={handleOpenDispute}
+                      className="mt-4 space-y-3 rounded-2xl bg-[#FEF2F2]/70 p-4 ring-1 ring-[#D92D20]/20"
+                    >
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                        <select
+                          value={disputeCategory}
+                          onChange={(e) =>
+                            setDisputeCategory(e.target.value as DisputeCategory)
+                          }
+                          className="rounded-xl bg-white px-3 py-2 text-xs text-[#141517] ring-1 ring-black/10"
+                        >
+                          <option value="bait_pricing">Bait-and-Switch Pricing</option>
+                          <option value="off_platform_poaching">Off-Platform Poaching Attempt</option>
+                          <option value="viewing_no_show">Advisor Viewing No-Show</option>
+                          <option value="commission_dispute">Commission / Perk Dispute</option>
+                        </select>
+                        <input
+                          type="text"
+                          required
+                          value={disputeSummary}
+                          onChange={(e) => setDisputeSummary(e.target.value)}
+                          placeholder="Describe what happened (routed to Ops Arbitration Desk)..."
+                          className="rounded-xl bg-white px-3 py-2 text-xs text-[#141517] ring-1 ring-black/10 sm:col-span-2"
+                        />
+                      </div>
+                      <div className="flex justify-end">
+                        <button
+                          type="submit"
+                          disabled={submittingDispute}
+                          className="rounded-full bg-[#D92D20] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#B42318] disabled:opacity-50"
+                        >
+                          {submittingDispute ? 'Escalating…' : 'Submit to Ops Arbitration Desk'}
+                        </button>
+                      </div>
+                    </form>
+                  )}
+
+                  {sessionDisputes.length > 0 && (
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      {sessionDisputes.map((d) => (
+                        <span
+                          key={d.id}
+                          className="inline-flex items-center gap-1.5 rounded-full bg-[#FFFBEB] px-3 py-1 text-[11px] font-semibold text-[#8A631D] ring-1 ring-[#B68938]/25"
+                        >
+                          <Flag className="h-3 w-3" />
+                          {d.id} ({d.category.replace(/_/g, ' ')}) — {d.status.replace(/_/g, ' ')}
+                        </span>
+                      ))}
+                    </div>
+                  )}
 
                   {sessionReview?.revealed ? (
                     <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2">

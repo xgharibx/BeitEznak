@@ -11,7 +11,7 @@ import {
   requireRole,
   setRoleSessionCookie,
 } from '../middleware/security.js';
-import type { BrokerPlanKey, Currency, Market } from '../types.js';
+import { currencyForMarket, type BrokerPlanKey, type Currency, type Market } from '../types.js';
 import type { VaultCrypto } from '../vault/crypto.js';
 
 const UpdatePlanSchema = z.object({
@@ -26,8 +26,8 @@ function getPlansForMarket(market: Market): Array<{
   maskedMinutesIncluded: number;
   features: string[];
 }> {
-  const isDubai = market === 'dubai';
-  const currency: Currency = isDubai ? 'AED' : 'EGP';
+  const isGulf = market === 'dubai' || market === 'riyadh';
+  const currency: Currency = currencyForMarket(market);
   return [
     {
       planKey: 'standard',
@@ -44,19 +44,19 @@ function getPlansForMarket(market: Market): Array<{
     {
       planKey: 'pro_compliance',
       planLabel: 'Pro Compliance Seat',
-      monthlyFee: isDubai ? 450 : 3500,
+      monthlyFee: isGulf ? 450 : 3500,
       currency,
       maskedMinutesIncluded: 400,
       features: [
         'Silver Verified buyer briefs + Blind RFP room',
         '400 masked DID minutes / month (covers telecom COGS)',
-        'NTRA / UAE Res. 56 compliance audit logs',
+        'NTRA / UAE Res. 56 / KSA CST compliance audit logs',
       ],
     },
     {
       planKey: 'elite_desk',
       planLabel: 'Elite Compliance Desk',
-      monthlyFee: isDubai ? 1100 : 8500,
+      monthlyFee: isGulf ? 1100 : 8500,
       currency,
       maskedMinutesIncluded: 1200,
       features: [
@@ -71,7 +71,7 @@ function getPlansForMarket(market: Market): Array<{
 const RegisterBrokerSchema = z.object({
   name: z.string().min(2).max(100),
   agencyName: z.string().min(2).max(120),
-  market: z.enum(['cairo', 'dubai']),
+  market: z.enum(['cairo', 'dubai', 'riyadh']),
   districts: z.array(z.string().min(2).max(80)).min(1).max(10),
   licenseAuthority: z.enum(['GOEIC', 'DLD_RERA', 'REGA_FAL']),
   licenseNumber: z.string().min(4).max(40),
@@ -99,9 +99,14 @@ export function createBrokerRoutes(deps: { coreDb: CoreDb; vaultCrypto: VaultCry
   // GET /api/brokers?market=cairo|dubai
   router.get('/brokers', (req, res) => {
     const rawMarket = typeof req.query.market === 'string' ? req.query.market.toLowerCase() : 'all';
-    if (rawMarket !== 'cairo' && rawMarket !== 'dubai' && rawMarket !== 'all') {
+    if (
+      rawMarket !== 'cairo' &&
+      rawMarket !== 'dubai' &&
+      rawMarket !== 'riyadh' &&
+      rawMarket !== 'all'
+    ) {
       res.status(400).json({
-        error: "Invalid market parameter. Expected 'cairo', 'dubai', or 'all'.",
+        error: "Invalid market parameter. Expected 'cairo', 'dubai', 'riyadh', or 'all'.",
         code: 'INVALID_MARKET',
       });
       return;
@@ -126,7 +131,8 @@ export function createBrokerRoutes(deps: { coreDb: CoreDb; vaultCrypto: VaultCry
       return;
     }
 
-    const prefix = body.market === 'dubai' ? 'BRK-DXB' : 'BRK-CAI';
+    const prefix =
+      body.market === 'dubai' ? 'BRK-DXB' : body.market === 'riyadh' ? 'BRK-RUH' : 'BRK-CAI';
     const brokerId = `${prefix}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
 
     const broker = deps.coreDb.createBroker({
@@ -260,7 +266,9 @@ export function createBrokerRoutes(deps: { coreDb: CoreDb; vaultCrypto: VaultCry
       briefBudgetMax: brief.budgetMax,
     });
 
-    const proposalId = `PROP-${brief.market === 'dubai' ? 'DXB' : 'CAI'}-${crypto
+    const propPrefix =
+      brief.market === 'dubai' ? 'DXB' : brief.market === 'riyadh' ? 'RUH' : 'CAI';
+    const proposalId = `PROP-${propPrefix}-${crypto
       .randomBytes(3)
       .toString('hex')
       .toUpperCase()}`;
@@ -390,7 +398,7 @@ export function createBrokerRoutes(deps: { coreDb: CoreDb; vaultCrypto: VaultCry
       certificates,
       advances,
       totals: {
-        currency: broker.market === 'dubai' ? 'AED' : 'EGP',
+        currency: currencyForMarket(broker.market),
         protectedGrossPayout,
         advancedTotal,
         eligibleForAdvanceCount: certificates.filter(
@@ -487,6 +495,47 @@ export function createBrokerRoutes(deps: { coreDb: CoreDb; vaultCrypto: VaultCry
     });
 
     res.status(201).json({ advance });
+  });
+
+  // GET /api/brokers/:brokerId/oracle-inventory — 1-Click Pull Verified Developer Inventory
+  router.get('/brokers/:brokerId/oracle-inventory', requireRole('broker'), (req, res) => {
+    const targetBrokerId = String(req.params.brokerId);
+    if (req.veilActor!.actorId !== targetBrokerId) {
+      res.status(403).json({
+        error: 'Forbidden. You can only access oracle inventory for your own advisor session.',
+        code: 'FORBIDDEN_RESOURCE',
+      });
+      return;
+    }
+
+    const broker = deps.coreDb.getBroker(targetBrokerId);
+    if (!broker) {
+      res.status(404).json({ error: 'Broker not found.', code: 'BROKER_NOT_FOUND' });
+      return;
+    }
+
+    const inventory = deps.coreDb.listDeveloperInventory(broker.market);
+    res.json({ market: broker.market, inventory });
+  });
+
+  // GET /api/brokers/:brokerId/agency-radar — Brokerage Compliance & Fine-Risk Radar
+  router.get('/brokers/:brokerId/agency-radar', requireRole('broker'), (req, res) => {
+    const targetBrokerId = String(req.params.brokerId);
+    if (req.veilActor!.actorId !== targetBrokerId) {
+      res.status(403).json({
+        error: 'Forbidden. You can only view your own agency compliance radar.',
+        code: 'FORBIDDEN_RESOURCE',
+      });
+      return;
+    }
+
+    const summary = deps.coreDb.getAgencyComplianceSummary(targetBrokerId);
+    if (!summary) {
+      res.status(404).json({ error: 'Broker not found.', code: 'BROKER_NOT_FOUND' });
+      return;
+    }
+
+    res.json({ agencyRadar: summary });
   });
 
   return router;

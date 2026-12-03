@@ -90,17 +90,17 @@ export function App() {
   const syncMarketFromAuth = useCallback((nextAuth: AuthMeResponse) => {
     if (nextAuth.role === 'buyer' && nextAuth.profile) {
       const buyer = nextAuth.profile as BuyerProfile;
-      if (buyer.market === 'cairo' || buyer.market === 'dubai') {
+      if (buyer.market === 'cairo' || buyer.market === 'dubai' || buyer.market === 'riyadh') {
         setMarket(buyer.market);
       }
     } else if (nextAuth.role === 'broker' && nextAuth.profile) {
       const broker = nextAuth.profile as Broker;
-      if (broker.market === 'cairo' || broker.market === 'dubai') {
+      if (broker.market === 'cairo' || broker.market === 'dubai' || broker.market === 'riyadh') {
         setMarket(broker.market);
       }
     } else if (nextAuth.role === 'developer' && nextAuth.profile) {
       const dev = nextAuth.profile as DeveloperPartnerProfile;
-      if (dev.market === 'cairo' || dev.market === 'dubai') {
+      if (dev.market === 'cairo' || dev.market === 'dubai' || dev.market === 'riyadh') {
         setMarket(dev.market);
       }
     }
@@ -280,7 +280,7 @@ export function App() {
                 aria-label="Select property city"
                 className="hidden rounded-full bg-[#141517]/[0.05] p-1 text-xs md:inline-flex"
               >
-                {(['cairo', 'dubai'] as const).map((m) => {
+                {(['cairo', 'dubai', 'riyadh'] as const).map((m) => {
                   const active = market === m;
                   return (
                     <button
@@ -314,7 +314,7 @@ export function App() {
                   aria-label="Filter city"
                   className="hidden rounded-full bg-[#141517]/[0.05] p-1 text-xs sm:inline-flex"
                 >
-                  {(['cairo', 'dubai'] as const).map((m) => {
+                  {(['cairo', 'dubai', 'riyadh'] as const).map((m) => {
                     const active = market === m;
                     return (
                       <button

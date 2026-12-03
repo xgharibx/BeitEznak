@@ -20,6 +20,11 @@ const SuspendBrokerSchema = z.object({
     }),
 });
 
+const ResolveDisputeSchema = z.object({
+  status: z.enum(['resolved_buyer_favor', 'resolved_broker_favor', 'penalty_applied']),
+  resolutionNote: z.string().min(4).max(600),
+});
+
 export function createOpsRoutes(deps: {
   coreDb: CoreDb;
   vaultDb: VaultDb;
@@ -36,6 +41,8 @@ export function createOpsRoutes(deps: {
     const vaultAudit = deps.vaultDb.getAuditSnapshot();
     const complianceEvents = deps.coreDb.listComplianceEvents(40);
     const certificates = deps.coreDb.listCertificates(25);
+    const disputes = deps.coreDb.listDisputeCases(30);
+    const amlQueue = deps.coreDb.listAmlScreeningQueue(25);
 
     // Dynamically verify physical Split-Brain separation & zero-PII isolation
     const physicallySeparateDbs =
@@ -59,6 +66,8 @@ export function createOpsRoutes(deps: {
       },
       complianceEvents,
       certificates,
+      disputes,
+      amlQueue,
       coreDbSample: coreAudit.coreDbSample,
       vaultDbSample: {
         dbFile: vaultAudit.dbFile,
@@ -96,6 +105,38 @@ export function createOpsRoutes(deps: {
     });
 
     res.json({ broker });
+  });
+
+  // POST /api/ops/disputes/:disputeId/resolve — Arbitrate Escrow / Poaching / Bait Disputes
+  router.post('/ops/disputes/:disputeId/resolve', (req, res) => {
+    const body = parseWithSchema(ResolveDisputeSchema, req.body, res);
+    if (!body) return;
+
+    const resolved = deps.coreDb.resolveDisputeCase(
+      String(req.params.disputeId),
+      body.status,
+      body.resolutionNote
+    );
+    if (!resolved) {
+      res.status(404).json({ error: 'Dispute case not found.', code: 'DISPUTE_NOT_FOUND' });
+      return;
+    }
+
+    if (body.status === 'penalty_applied') {
+      deps.coreDb.applyBrokerComplianceStrike(resolved.brokerId, 10);
+    }
+
+    deps.coreDb.logComplianceEvent({
+      eventType: 'manual_suspension_toggle',
+      severity: body.status === 'penalty_applied' ? 'high' : 'low',
+      market: resolved.market,
+      brokerId: resolved.brokerId,
+      sessionId: resolved.sessionId,
+      blindBuyerId: resolved.blindBuyerId,
+      summary: `Ops resolved dispute ${resolved.id} (${body.status}): ${body.resolutionNote.trim()}`,
+    });
+
+    res.json({ dispute: resolved });
   });
 
   return router;

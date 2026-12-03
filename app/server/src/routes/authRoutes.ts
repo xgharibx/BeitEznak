@@ -31,14 +31,16 @@ const PhoneFieldSchema = z
     { message: 'Phone number must contain between 8 and 16 digits' }
   );
 
+const MarketEnum = z.enum(['cairo', 'dubai', 'riyadh']);
+
 const RequestOtpSchema = z.object({
   phone: PhoneFieldSchema,
-  market: z.enum(['cairo', 'dubai']),
+  market: MarketEnum,
 });
 
 const VerifyOtpSchema = z.object({
   phone: PhoneFieldSchema,
-  market: z.enum(['cairo', 'dubai']),
+  market: MarketEnum,
   otp: z.string().regex(/^\d{6}$/, 'Verification code must be 6 digits'),
   quietHours: z
     .object({
@@ -49,12 +51,12 @@ const VerifyOtpSchema = z.object({
 });
 
 const DemoBuyerLoginSchema = z.object({
-  market: z.enum(['cairo', 'dubai']).default('cairo'),
+  market: MarketEnum.default('cairo'),
   mode: z.enum(['phone', 'ghost']).optional(),
 });
 
 const GhostMintSchema = z.object({
-  market: z.enum(['cairo', 'dubai']),
+  market: MarketEnum,
   quietHours: z
     .object({
       start: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use HH:MM 24h format'),
@@ -73,7 +75,7 @@ const DeveloperLoginSchema = z.object({
 });
 
 const DemoDeveloperLoginSchema = z.object({
-  market: z.enum(['cairo', 'dubai']).default('cairo'),
+  market: MarketEnum.default('cairo'),
 });
 
 const DEVELOPER_PARTNERS: Record<
@@ -94,6 +96,13 @@ const DEVELOPER_PARTNERS: Record<
     accessCode: 'SODIC-PARTNER-2026',
     tier: 'Enterprise Heatmap SaaS',
   },
+  'DEV-ROSHN-RUH': {
+    id: 'DEV-ROSHN-RUH',
+    name: 'ROSHN & Diriyah — KSA Demand Desk',
+    market: 'riyadh',
+    accessCode: 'ROSHN-PARTNER-2026',
+    tier: 'Enterprise Heatmap SaaS',
+  },
 };
 
 const BrokerLoginSchema = z.object({
@@ -102,7 +111,7 @@ const BrokerLoginSchema = z.object({
 });
 
 const DemoBrokerLoginSchema = z.object({
-  market: z.enum(['cairo', 'dubai']).default('cairo'),
+  market: MarketEnum.default('cairo'),
   tier: z.enum(['elite', 'pro', 'standard']).optional(),
 });
 
@@ -468,11 +477,13 @@ export function createAuthRoutes(deps: {
     if (!body) return;
 
     const targetId =
-      body.mode === 'ghost'
-        ? 'BUY-9052'
-        : body.market === 'dubai'
-          ? 'BUY-7104'
-          : 'BUY-4821';
+      body.market === 'riyadh'
+        ? 'BUY-6310'
+        : body.mode === 'ghost'
+          ? 'BUY-9052'
+          : body.market === 'dubai'
+            ? 'BUY-7104'
+            : 'BUY-4821';
     const buyer = deps.coreDb.getBuyer(targetId);
     if (!buyer) {
       res.status(404).json({
@@ -542,7 +553,9 @@ export function createAuthRoutes(deps: {
     const partner =
       body.market === 'dubai'
         ? DEVELOPER_PARTNERS['DEV-EMAAR-DXB']!
-        : DEVELOPER_PARTNERS['DEV-SODIC-CAI']!;
+        : body.market === 'riyadh'
+          ? DEVELOPER_PARTNERS['DEV-ROSHN-RUH']!
+          : DEVELOPER_PARTNERS['DEV-SODIC-CAI']!;
 
     setRoleSessionCookie(res, deps.vaultCrypto, 'developer', partner.id);
     res.json({
@@ -615,7 +628,12 @@ export function createAuthRoutes(deps: {
     if (!body) return;
 
     const marketBrokers = deps.coreDb.listBrokers(body.market);
-    const preferredId = body.market === 'dubai' ? 'BRK-DXB-01' : 'BRK-CAI-01';
+    const preferredId =
+      body.market === 'dubai'
+        ? 'BRK-DXB-01'
+        : body.market === 'riyadh'
+          ? 'BRK-RUH-01'
+          : 'BRK-CAI-01';
     const broker =
       (body.tier
         ? marketBrokers.find((b) => b.tier === body.tier && !b.suspended)

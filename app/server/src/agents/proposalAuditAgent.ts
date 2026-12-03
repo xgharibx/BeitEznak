@@ -1,4 +1,4 @@
-import type { Currency, Market, ProposalAuditResult } from '../types.js';
+import { currencyForMarket, type Currency, type Market, type ProposalAuditResult } from '../types.js';
 
 const CAIRO_MEDIANS_PER_SQM: Record<string, number> = {
   'new cairo': 72_000,
@@ -18,6 +18,15 @@ const DUBAI_MEDIANS_PER_SQM: Record<string, number> = {
   'business bay': 24_000,
 };
 
+const RIYADH_MEDIANS_PER_SQM: Record<string, number> = {
+  hittin: 12_500,
+  diriyah: 13_500,
+  kafd: 14_000,
+  'al olaya': 11_000,
+  'al malqa': 10_200,
+  'al narjis': 8_400,
+};
+
 export interface ProposalAuditInput {
   market: Market;
   district: string;
@@ -33,7 +42,12 @@ export interface ProposalAuditInput {
 
 export function getDistrictMedianPerSqm(market: Market, district: string): number {
   const key = district.trim().toLowerCase();
-  const table = market === 'dubai' ? DUBAI_MEDIANS_PER_SQM : CAIRO_MEDIANS_PER_SQM;
+  const table =
+    market === 'dubai'
+      ? DUBAI_MEDIANS_PER_SQM
+      : market === 'riyadh'
+        ? RIYADH_MEDIANS_PER_SQM
+        : CAIRO_MEDIANS_PER_SQM;
   if (table[key]) return table[key];
 
   for (const [k, val] of Object.entries(table)) {
@@ -41,7 +55,7 @@ export function getDistrictMedianPerSqm(market: Market, district: string): numbe
       return val;
     }
   }
-  return market === 'dubai' ? 24_000 : 65_000;
+  return market === 'dubai' ? 24_000 : market === 'riyadh' ? 11_000 : 65_000;
 }
 
 function formatMillions(value: number, currency: Currency): string {
@@ -65,7 +79,7 @@ export function auditProposal(input: ProposalAuditInput): {
   monthlyInstallment: number;
   aiAudit: ProposalAuditResult;
 } {
-  const currency: Currency = input.market === 'dubai' ? 'AED' : 'EGP';
+  const currency: Currency = currencyForMarket(input.market);
   const marketMedianPerSqm = getDistrictMedianPerSqm(input.market, input.district);
   const pricePerSqm = Math.round(input.totalPrice / Math.max(1, input.areaSqm));
   const maintenanceAmount = Math.round(input.totalPrice * (input.maintenanceFeePct / 100));

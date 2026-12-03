@@ -143,7 +143,7 @@ export function PublicTrustWorkspace({
       key: 'advisors',
       label: 'Verified Licensed Advisors',
       value: stats ? stats.activeVerifiedBrokers.toLocaleString('en-US') : '—',
-      caption: 'GOEIC and DLD RERA credentialed advisors competing strictly on verified merit.',
+      caption: 'GOEIC, DLD RERA, and REGA FAL credentialed advisors competing strictly on verified merit.',
       barColor: 'bg-[#141517]',
     },
   ];
@@ -174,7 +174,7 @@ export function PublicTrustWorkspace({
               Privacy you don&apos;t have to take on faith.
             </h2>
             <p className="mt-1.5 text-sm leading-relaxed text-[#686C74]">
-              Real-time anti-spam telemetry and licensed advisor merit rankings across Cairo and Dubai.
+              Real-time anti-spam telemetry and licensed advisor merit rankings across Cairo, Dubai, and Riyadh.
             </p>
           </div>
 
@@ -184,7 +184,7 @@ export function PublicTrustWorkspace({
               aria-label="Filter public trust ledger by market"
               className="inline-flex rounded-full bg-[#141517]/[0.06] p-1 text-xs"
             >
-              {(['all', 'cairo', 'dubai'] as const).map((opt) => {
+              {(['all', 'cairo', 'dubai', 'riyadh'] as const).map((opt) => {
                 const active = scope === opt;
                 return (
                   <button
@@ -203,7 +203,13 @@ export function PublicTrustWorkspace({
                       />
                     )}
                     <span className="relative z-10">
-                      {opt === 'all' ? 'All Markets' : opt === 'cairo' ? 'Cairo' : 'Dubai'}
+                      {opt === 'all'
+                        ? 'All Markets'
+                        : opt === 'cairo'
+                          ? 'Cairo'
+                          : opt === 'riyadh'
+                            ? 'Riyadh'
+                            : 'Dubai'}
                     </span>
                   </button>
                 );
@@ -283,7 +289,7 @@ export function PublicTrustWorkspace({
                 aria-label="Filter public trust ledger by market"
                 className="inline-flex shrink-0 self-start rounded-full bg-[#141517]/[0.06] p-1 text-xs lg:self-end"
               >
-                {(['all', 'cairo', 'dubai'] as const).map((opt) => {
+                {(['all', 'cairo', 'dubai', 'riyadh'] as const).map((opt) => {
                   const active = scope === opt;
                   return (
                     <button
@@ -302,7 +308,13 @@ export function PublicTrustWorkspace({
                         />
                       )}
                       <span className="relative z-10">
-                        {opt === 'all' ? 'All Markets' : opt === 'cairo' ? 'Cairo' : 'Dubai'}
+                        {opt === 'all'
+                          ? 'All Markets'
+                          : opt === 'cairo'
+                            ? 'Cairo'
+                            : opt === 'riyadh'
+                              ? 'Riyadh'
+                              : 'Dubai'}
                       </span>
                     </button>
                   );
@@ -413,7 +425,13 @@ export function PublicTrustWorkspace({
                         {broker.name}
                       </div>
                       <div className="mt-0.5 truncate text-xs text-[#686C74]">
-                        {broker.agencyName} ({broker.market === 'cairo' ? 'Cairo' : 'Dubai'})
+                        {broker.agencyName} (
+                        {broker.market === 'cairo'
+                          ? 'Cairo'
+                          : broker.market === 'riyadh'
+                            ? 'Riyadh'
+                            : 'Dubai'}
+                        )
                       </div>
                     </div>
                   </div>

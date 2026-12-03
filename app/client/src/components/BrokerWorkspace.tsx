@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   BadgeCheck,
   Briefcase,
+  Building2,
   CheckCircle2,
   CreditCard,
   FilePlus2,
@@ -16,16 +17,19 @@ import {
   ShieldAlert,
   ShieldCheck,
   ShieldOff,
+  Sparkles,
   Star,
   Wallet,
   X,
 } from 'lucide-react';
 import { api, ApiError } from '../api';
 import type {
+  AgencyComplianceSummary,
   Broker,
   BrokerBillingResponse,
   BrokerPlanKey,
   DemandBrief,
+  DeveloperInventoryItem,
   DoubleBlindReview,
   LicenseAuthority,
   Market,
@@ -195,14 +199,36 @@ export function BrokerWorkspace({
   const [updatingPlanKey, setUpdatingPlanKey] = useState<BrokerPlanKey | null>(null);
   const [advancingCertId, setAdvancingCertId] = useState<string | null>(null);
 
+  // Phase 3: Verified Developer Oracle Pull & Agency Compliance Radar
+  const [oracleInventory, setOracleInventory] = useState<DeveloperInventoryItem[]>([]);
+  const [agencyRadar, setAgencyRadar] = useState<AgencyComplianceSummary | null>(null);
+
   const activeMarket: Market = activeBroker?.market ?? market;
   const currency = getCurrencyForMarket(activeMarket);
 
   useEffect(() => {
-    setPropProject(activeMarket === 'cairo' ? 'Mountain View iCity' : 'Park Heights — Dubai Hills');
-    setPropDistrict(activeMarket === 'cairo' ? 'New Cairo' : 'Dubai Hills');
-    setPropTotalPrice(activeMarket === 'cairo' ? 13200000 : 2950000);
-    setPropDownPayment(activeMarket === 'cairo' ? 2000000 : 600000);
+    setPropProject(
+      activeMarket === 'cairo'
+        ? 'Mountain View iCity'
+        : activeMarket === 'riyadh'
+          ? 'ROSHN SEDRA Phase 3'
+          : 'Park Heights — Dubai Hills',
+    );
+    setPropDistrict(
+      activeMarket === 'cairo'
+        ? 'New Cairo'
+        : activeMarket === 'riyadh'
+          ? 'Hittin'
+          : 'Dubai Hills',
+    );
+    setPropUnitType(activeMarket === 'riyadh' ? '4BR Villa' : '3BR Apartment');
+    setPropAreaSqm(activeMarket === 'riyadh' ? 320 : 175);
+    setPropTotalPrice(
+      activeMarket === 'cairo' ? 13200000 : activeMarket === 'riyadh' ? 4200000 : 2950000,
+    );
+    setPropDownPayment(
+      activeMarket === 'cairo' ? 2000000 : activeMarket === 'riyadh' ? 840000 : 600000,
+    );
     setLastSubmittedProposal(null);
     setLastSubmissionRedacted(false);
     setSelectedSessionId(null);
@@ -215,11 +241,17 @@ export function BrokerWorkspace({
     if (!brokerId) return;
     setLoadingFeed(true);
     try {
-      const res = await api.getBrokerFeed(brokerId);
+      const [res, oracleRes, radarRes] = await Promise.all([
+        api.getBrokerFeed(brokerId),
+        api.getBrokerOracleInventory(brokerId).catch(() => null),
+        api.getBrokerAgencyRadar(brokerId).catch(() => null),
+      ]);
       setBriefs(res.briefs ?? []);
       setSessions(res.sessions ?? []);
       setProposals(res.proposals ?? []);
       if (res.broker) setActiveBroker(res.broker);
+      if (oracleRes) setOracleInventory(oracleRes.inventory ?? []);
+      if (radarRes) setAgencyRadar(radarRes.agencyRadar ?? null);
 
       setTargetBriefId((prev) => {
         if (prev && res.briefs.some((b) => b.id === prev)) return prev;
@@ -345,6 +377,25 @@ export function BrokerWorkspace({
     setPropUnitType(selectedBrief.unitType);
   }, [selectedBrief]);
 
+  const applyOracleUnit = (unit: DeveloperInventoryItem) => {
+    setPropProject(`${unit.developerName} — ${unit.projectName}`);
+    setPropDistrict(unit.district);
+    setPropUnitType(unit.unitType);
+    setPropAreaSqm(unit.areaSqm);
+    setPropTotalPrice(unit.officialPrice);
+    setPropDownPayment(Math.round(unit.officialPrice * (unit.minDownPaymentPct / 100)));
+    setPropYears(unit.maxInstallmentYears);
+    setPropMaintenancePct(activeMarket === 'cairo' ? 8 : 2);
+    setPropDeliveryYear(unit.deliveryYear);
+    setPropNotes(
+      `Verified Primary Developer Oracle unit (${unit.id}) — official ${unit.developerName} inventory price sheet guaranteed zero bait-and-switch.`,
+    );
+    setBanner({
+      tone: 'ok',
+      text: `Pulled official ${unit.developerName} unit (${unit.projectName} · ${formatMoney(unit.officialPrice, unit.currency)}) from Developer Inventory Oracle.`,
+    });
+  };
+
   const applyRealisticPreset = () => {
     if (activeMarket === 'cairo') {
       setPropProject('Mountain View iCity');
@@ -358,6 +409,19 @@ export function BrokerWorkspace({
       setPropDeliveryYear(2028);
       setPropNotes(
         'Verified developer stack facing central park. Exact price sheet ready for scheduled viewing.',
+      );
+    } else if (activeMarket === 'riyadh') {
+      setPropProject('ROSHN SEDRA Phase 3');
+      setPropDistrict(selectedBrief?.district ?? 'Hittin');
+      setPropUnitType(selectedBrief?.unitType ?? '4BR Villa');
+      setPropAreaSqm(320);
+      setPropTotalPrice(4200000);
+      setPropDownPayment(840000);
+      setPropYears(15);
+      setPropMaintenancePct(2);
+      setPropDeliveryYear(2027);
+      setPropNotes(
+        'REGA FAL verified primary allocation — Salmani architectural elevation, Sharia mortgage eligible.',
       );
     } else {
       setPropProject('Park Heights — Dubai Hills');
@@ -376,7 +440,7 @@ export function BrokerWorkspace({
   };
 
   const applyBaitPricePreset = () => {
-    if (market === 'cairo') {
+    if (activeMarket === 'cairo') {
       setPropProject('Flash Promo Towers (Unverified)');
       setPropDistrict(selectedBrief?.district ?? 'New Cairo');
       setPropUnitType(selectedBrief?.unitType ?? '3BR Apartment');
@@ -387,6 +451,17 @@ export function BrokerWorkspace({
       setPropMaintenancePct(14);
       setPropDeliveryYear(2030);
       setPropNotes('Urgent distress deal! Limited offer today only, call fast.');
+    } else if (activeMarket === 'riyadh') {
+      setPropProject('Flash Villa Promo (Unverified)');
+      setPropDistrict(selectedBrief?.district ?? 'Hittin');
+      setPropUnitType(selectedBrief?.unitType ?? '4BR Villa');
+      setPropAreaSqm(320);
+      setPropTotalPrice(1850000);
+      setPropDownPayment(200000);
+      setPropYears(10);
+      setPropMaintenancePct(5);
+      setPropDeliveryYear(2029);
+      setPropNotes('Distress villa 50% below Riyadh district median — call immediately!');
     } else {
       setPropProject('Super Discount Suites');
       setPropDistrict(selectedBrief?.district ?? 'Dubai Hills Estate');
@@ -722,6 +797,38 @@ export function BrokerWorkspace({
             </div>
           )}
 
+          {/* Phase 3: Agency Compliance & Fine-Risk Radar */}
+          {agencyRadar && (
+            <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2.5 rounded-2xl bg-[#FAF9F6] px-4 py-2.5 text-xs ring-1 ring-inset ring-black/[0.06]">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 font-semibold text-[#141517]">
+                  <Building2 className="h-3.5 w-3.5 text-[#0E8A5F]" />
+                  {agencyRadar.agencyName} Radar
+                </span>
+                <span className="rounded-full bg-white px-2.5 py-0.5 text-[11px] font-medium text-[#4E525A] ring-1 ring-black/[0.06]">
+                  {agencyRadar.regulatorName}
+                </span>
+                <span
+                  className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${
+                    agencyRadar.fineRiskGrade === 'LOW'
+                      ? 'bg-[#0E8A5F]/10 text-[#0B6E4B] ring-[#0E8A5F]/20'
+                      : agencyRadar.fineRiskGrade === 'ELEVATED'
+                        ? 'bg-[#B68938]/12 text-[#8A631D] ring-[#B68938]/25'
+                        : 'bg-[#FEF2F2] text-[#B42318] ring-[#D92D20]/25'
+                  }`}
+                >
+                  Fine-Risk: {agencyRadar.fineRiskGrade}
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-3 text-[11px] tabular-nums text-[#686C74]">
+                <span>{agencyRadar.activeAdvisorsCount} Licensed Advisors</span>
+                <span>Avg Accuracy {agencyRadar.avgAccuracyRate}%</span>
+                <span>Avg SLA {agencyRadar.avgResponseSlaMinutes}m</span>
+                <span>Agency Strikes: {agencyRadar.totalAgencyStrikes}</span>
+              </div>
+            </div>
+          )}
+
           {/* Suspended Warning */}
           {activeBroker?.suspended && (
             <div className="mt-4 flex items-center gap-2.5 rounded-2xl bg-[#FEF2F2] px-4 py-3 text-xs font-medium text-[#991B1B] ring-1 ring-inset ring-[#D92D20]/25">
@@ -826,7 +933,13 @@ export function BrokerWorkspace({
                 ) : briefs.length === 0 ? (
                   <div className="ios-card rounded-[26px] p-12 text-center">
                     <p className="font-editorial text-xl font-medium text-[#141517]">
-                      No matching briefs in {market === 'cairo' ? 'Cairo' : 'Dubai'} yet
+                      No matching briefs in{' '}
+                      {activeMarket === 'cairo'
+                        ? 'Cairo'
+                        : activeMarket === 'riyadh'
+                          ? 'Riyadh'
+                          : 'Dubai'}{' '}
+                      yet
                     </p>
                     <p className="mt-1.5 text-sm text-[#686C74]">
                       Publish a buyer requirement from the Buyer workspace to see it stream here
@@ -861,6 +974,11 @@ export function BrokerWorkspace({
                             <span className="rounded-full bg-[#F4F2ED] px-2.5 py-1 text-xs font-medium tabular-nums text-[#4E525A]">
                               Trust {brief.buyerTrustScore}
                             </span>
+                            {brief.transactionType && brief.transactionType !== 'buy' && (
+                              <span className="rounded-full bg-[#B68938]/12 px-2.5 py-1 text-xs font-semibold capitalize text-[#8A631D] ring-1 ring-inset ring-[#B68938]/25">
+                                {brief.transactionType === 'rent' ? 'Luxury Rent' : 'Commercial'}
+                              </span>
+                            )}
                           </div>
                           <span className="text-xs font-medium tabular-nums text-[#686C74]">
                             {brief.id}
@@ -1036,6 +1154,37 @@ export function BrokerWorkspace({
                   Test Bait Price
                 </motion.button>
               </div>
+
+              {/* Phase 3: 1-Click Verified Developer Inventory Oracle Pull */}
+              {oracleInventory.length > 0 && (
+                <div className="mt-4 rounded-2xl bg-[#FAF9F6] p-3.5 ring-1 ring-inset ring-black/[0.06]">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#141517]">
+                      <Sparkles className="h-3.5 w-3.5 text-[#B68938]" />
+                      1-Click Pull Verified Developer Oracle Unit
+                    </span>
+                    <span className="text-[10px] font-medium text-[#0B6E4B]">
+                      Zero Bait Risk
+                    </span>
+                  </div>
+                  <div className="mt-2.5 flex flex-wrap gap-1.5">
+                    {oracleInventory.slice(0, 6).map((unit) => (
+                      <button
+                        key={unit.id}
+                        type="button"
+                        onClick={() => applyOracleUnit(unit)}
+                        className="inline-flex items-center gap-1.5 rounded-full bg-white px-3 py-1 text-[11px] font-medium text-[#141517] shadow-ios-sm ring-1 ring-black/[0.07] transition-all hover:bg-[#141517] hover:text-white"
+                      >
+                        <Building2 className="h-3 w-3 text-[#B68938]" />
+                        <span>{unit.projectName}</span>
+                        <span className="tabular-nums opacity-75">
+                          · {formatMoney(unit.officialPrice, unit.currency)}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               <form onSubmit={handleSubmitProposal} className="mt-5 space-y-4">
                 <div>

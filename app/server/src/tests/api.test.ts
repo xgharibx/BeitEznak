@@ -117,7 +117,7 @@ describe('Project VEIL Phase-1 MVP Backend — Full Split-Brain, AI Agents & Lif
     assert.equal(health.status, 200);
     assert.equal(health.body.ok, true);
     assert.equal(health.body.splitBrainActive, true);
-    assert.deepEqual(health.body.markets, ['cairo', 'dubai']);
+    assert.deepEqual(health.body.markets, ['cairo', 'dubai', 'riyadh']);
     assert.equal(health.headers.get('x-content-type-options'), 'nosniff');
     assert.equal(health.headers.get('x-frame-options'), 'DENY');
     assert.equal(health.headers.get('x-powered-by'), null);
@@ -128,7 +128,7 @@ describe('Project VEIL Phase-1 MVP Backend — Full Split-Brain, AI Agents & Lif
       leaderboard: Array<{ id: string }>;
     }>('GET', '/api/public/stats?market=all');
     assert.equal(statsAll.status, 200);
-    assert.equal(statsAll.body.activeVerifiedBrokers, 12);
+    assert.equal(statsAll.body.activeVerifiedBrokers, 15);
     assert.equal(statsAll.body.zeroPiiGuarantee, true);
     assert.ok(statsAll.body.leaderboard.length >= 6);
 
@@ -1157,7 +1157,7 @@ describe('Project VEIL Phase-1 MVP Backend — Full Split-Brain, AI Agents & Lif
       payment: 'mock',
       kyc: 'mock',
     });
-    assert.deepEqual(health.body.markets, ['cairo', 'dubai']);
+    assert.deepEqual(health.body.markets, ['cairo', 'dubai', 'riyadh']);
 
     const csp = health.headers.get('content-security-policy') ?? '';
     assert.ok(csp.includes("script-src 'self'"), `Expected strict script-src in CSP: ${csp}`);
@@ -2187,5 +2187,270 @@ describe('Project VEIL Phase-1 MVP Backend — Full Split-Brain, AI Agents & Lif
     assert.ok(opsCheck.body.metrics.vaultGhostCredentialsCount >= 2);
     assert.ok(opsCheck.body.metrics.brokerSaasMrrEgp > 0);
     assert.ok(opsCheck.body.metrics.developerListingsCount >= 7);
+  });
+
+  it('22. Phase 3 Embedded Fintech: Blind Mortgage Pre-Qualification -> Auto-Gold Priority (Zero Phone)', async () => {
+    // Use seeded Zero-Phone Ghost buyer BUY-9052 (starts Silver in Cairo)
+    const ghostLogin = await api('POST', '/api/auth/buyer/ghost-login', {
+      recoveryKey: 'BZN-GHOST-CAIRO-2026',
+    });
+    assert.equal(ghostLogin.status, 200);
+    const ghostCookie = cookieFrom(ghostLogin);
+
+    // Get blind bank quotes (zero bank statements / zero phone / zero PII)
+    const quoteRes = await api<{
+      currency: string;
+      zeroPiiAttestation: boolean;
+      quotes: Array<{
+        bankCode: string;
+        bankName: string;
+        maxPropertyBudget: number;
+        originationCommissionEstimate: number;
+      }>;
+    }>(
+      'POST',
+      '/api/buyers/BUY-9052/mortgage/quote',
+      {
+        monthlyIncome: 380_000,
+        monthlyDebt: 25_000,
+        downPayment: 3_500_000,
+        tenorYears: 15,
+        employmentType: 'salaried',
+      },
+      { Cookie: ghostCookie }
+    );
+    assert.equal(quoteRes.status, 200);
+    assert.equal(quoteRes.body.currency, 'EGP');
+    assert.equal(quoteRes.body.zeroPiiAttestation, true);
+    assert.ok(quoteRes.body.quotes.length >= 3);
+    const topBank = quoteRes.body.quotes[0]!;
+    assert.ok(topBank.maxPropertyBudget > 3_500_000);
+    assert.ok(topBank.originationCommissionEstimate > 0);
+
+    // Accept Blind Mortgage -> auto-upgrades Zero-Phone buyer to Gold Priority!
+    const acceptRes = await api<{
+      preApproval: { id: string; bankName: string; badgeLabel: string };
+      buyer: { intentTier: string; trustScore: number; financialBadge: string; authMode: string };
+    }>(
+      'POST',
+      '/api/buyers/BUY-9052/mortgage/accept',
+      {
+        monthlyIncome: 380_000,
+        monthlyDebt: 25_000,
+        downPayment: 3_500_000,
+        tenorYears: 15,
+        employmentType: 'salaried',
+        bankCode: topBank.bankCode,
+      },
+      { Cookie: ghostCookie }
+    );
+    assert.equal(acceptRes.status, 201);
+    assert.match(acceptRes.body.preApproval.id, /^MTG-/);
+    assert.equal(acceptRes.body.buyer.intentTier, 'gold');
+    assert.equal(acceptRes.body.buyer.authMode, 'ghost_key');
+    assert.ok(acceptRes.body.buyer.trustScore >= 94);
+    assert.match(acceptRes.body.buyer.financialBadge, /Mortgage Pre-Qualified:/);
+  });
+
+  it('23. Phase 3 Closing Rail: Protected Escrow EOI Reservation & Buyer Closing Perks Wallet', async () => {
+    const cairoBuyerCookie = await loginBuyerDemo('cairo'); // BUY-4821 owns revealed SES-CAI-4821
+    const cairoBrokerCookie = await loginBrokerLicense('GOEIC-2023-4102');
+
+    // Broker cannot lock buyer escrow EOI -> 403
+    assert.equal(
+      (
+        await api(
+          'POST',
+          '/api/sessions/SES-CAI-4821/escrow-eoi',
+          { reservationAmount: 100_000, requestLegalAudit: true },
+          { Cookie: cairoBrokerCookie }
+        )
+      ).status,
+      403
+    );
+
+    // Buyer locks Protected Escrow EOI on revealed session SES-CAI-4821
+    const eoiRes = await api<{
+      escrowEoi: {
+        id: string;
+        status: string;
+        legalAuditRequested: boolean;
+        snaggingVoucherCode: string;
+        reservationAmount: number;
+      };
+    }>(
+      'POST',
+      '/api/sessions/SES-CAI-4821/escrow-eoi',
+      { reservationAmount: 100_000, requestLegalAudit: true },
+      { Cookie: cairoBuyerCookie }
+    );
+    assert.equal(eoiRes.status, 201);
+    assert.match(eoiRes.body.escrowEoi.id, /^EOI-/);
+    assert.equal(eoiRes.body.escrowEoi.status, 'legal_audit_active');
+    assert.equal(eoiRes.body.escrowEoi.legalAuditRequested, true);
+    assert.match(eoiRes.body.escrowEoi.snaggingVoucherCode, /^SNG-BZN-/);
+
+    // Advance milestone to developer_allocated
+    const allocRes = await api<{ escrowEoi: { status: string } }>(
+      'PATCH',
+      '/api/sessions/SES-CAI-4821/escrow-eoi',
+      { status: 'developer_allocated' },
+      { Cookie: cairoBuyerCookie }
+    );
+    assert.equal(allocRes.status, 200);
+    assert.equal(allocRes.body.escrowEoi.status, 'developer_allocated');
+
+    // GET /api/sessions/SES-CAI-4821 includes live escrowEoi record
+    const sessDetail = await api<{ escrowEoi: { id: string; status: string } }>(
+      'GET',
+      '/api/sessions/SES-CAI-4821',
+      undefined,
+      { Cookie: cairoBuyerCookie }
+    );
+    assert.equal(sessDetail.status, 200);
+    assert.equal(sessDetail.body.escrowEoi.status, 'developer_allocated');
+  });
+
+  it('24. Phase 3 Governance: Broker Oracle Pull, Agency Radar, Disputes Arbitration & GoAML Screening Queue', async () => {
+    const cairoBrokerCookie = await loginBrokerLicense('GOEIC-2023-4102');
+    const dubaiBuyerCookie = await loginBuyerDemo('dubai');
+    const opsCookie = await loginOpsDemo();
+
+    // Broker pulls verified Cairo developer oracle inventory & Agency Compliance Radar
+    const oracleRes = await api<{ market: string; inventory: Array<{ id: string; market: string }> }>(
+      'GET',
+      '/api/brokers/BRK-CAI-01/oracle-inventory',
+      undefined,
+      { Cookie: cairoBrokerCookie }
+    );
+    assert.equal(oracleRes.status, 200);
+    assert.equal(oracleRes.body.market, 'cairo');
+    assert.ok(oracleRes.body.inventory.length >= 3);
+    assert.ok(oracleRes.body.inventory.every((i) => i.market === 'cairo'));
+
+    const radarRes = await api<{
+      agencyRadar: { agencyName: string; fineRiskGrade: string; regulatorName: string };
+    }>('GET', '/api/brokers/BRK-CAI-01/agency-radar', undefined, { Cookie: cairoBrokerCookie });
+    assert.equal(radarRes.status, 200);
+    assert.equal(radarRes.body.agencyRadar.agencyName, 'Palm Gate Advisory');
+    assert.equal(radarRes.body.agencyRadar.fineRiskGrade, 'LOW');
+    assert.match(radarRes.body.agencyRadar.regulatorName, /NTRA/);
+
+    // Buyer opens a formal dispute on Dubai session SES-DXB-7104
+    const disputeRes = await api<{ dispute: { id: string; status: string } }>(
+      'POST',
+      '/api/sessions/SES-DXB-7104/disputes',
+      {
+        category: 'off_platform_poaching',
+        summary: 'Test compliance escalation for off-platform solicitation audit.',
+      },
+      { Cookie: dubaiBuyerCookie }
+    );
+    assert.equal(disputeRes.status, 201);
+    assert.equal(disputeRes.body.dispute.status, 'open');
+    const disputeId = disputeRes.body.dispute.id;
+
+    // Ops resolves dispute with penalty_applied & inspects GoAML Screening Queue
+    const resolveRes = await api<{ dispute: { status: string; resolvedAt: string } }>(
+      'POST',
+      `/api/ops/disputes/${disputeId}/resolve`,
+      {
+        status: 'penalty_applied',
+        resolutionNote: 'Confirmed via redacted chat log; compliance strike applied.',
+      },
+      { Cookie: opsCookie }
+    );
+    assert.equal(resolveRes.status, 200);
+    assert.equal(resolveRes.body.dispute.status, 'penalty_applied');
+    assert.ok(resolveRes.body.dispute.resolvedAt);
+
+    const opsOverview = await api<{
+      disputes: Array<{ id: string }>;
+      amlQueue: Array<{ certId: string; regulatorFiling: string; pepStatus: string }>;
+      metrics: { mortgagePreApprovalsCount: number; escrowEoiCount: number; riyadhBrokersCount: number };
+    }>('GET', '/api/ops/overview', undefined, { Cookie: opsCookie });
+    assert.equal(opsOverview.status, 200);
+    assert.ok(opsOverview.body.disputes.some((d) => d.id === disputeId));
+    assert.ok(opsOverview.body.amlQueue.length >= 1);
+    assert.equal(opsOverview.body.amlQueue[0]!.pepStatus, 'cleared');
+    assert.ok(opsOverview.body.metrics.mortgagePreApprovalsCount >= 1);
+    assert.ok(opsOverview.body.metrics.escrowEoiCount >= 1);
+    assert.equal(opsOverview.body.metrics.riyadhBrokersCount, 3);
+  });
+
+  it('25. Phase 4 Expansion: Riyadh (KSA · SAR · REGA FAL) + Commercial / Luxury Rent Demand Briefs', async () => {
+    // Sign in as seeded Riyadh Zero-Phone Ghost Gold buyer BUY-6310
+    const ruhBuyerLogin = await api<{ actorId: string; zeroPhoneGuarantee: boolean }>(
+      'POST',
+      '/api/auth/buyer/ghost-login',
+      { recoveryKey: 'BZN-GHOST-RIYADH-2026' }
+    );
+    assert.equal(ruhBuyerLogin.status, 200);
+    assert.equal(ruhBuyerLogin.body.actorId, 'BUY-6310');
+    assert.equal(ruhBuyerLogin.body.zeroPhoneGuarantee, true);
+    const ruhBuyerCookie = cookieFrom(ruhBuyerLogin);
+
+    // AI Concierge parses Arabic Riyadh brief in Hittin / Diriyah with SAR currency
+    const arRuh = await api<{ parsedBrief: { market: string; district: string; currency: string } }>(
+      'POST',
+      '/api/ai/concierge/parse',
+      {
+        market: 'riyadh',
+        message: 'ابحث عن فيلا 4 غرف في حطين ميزانية 4 مليون ريال كاش خلال شهرين',
+      },
+      { Cookie: ruhBuyerCookie }
+    );
+    assert.equal(arRuh.status, 200);
+    assert.equal(arRuh.body.parsedBrief.market, 'riyadh');
+    assert.equal(arRuh.body.parsedBrief.district, 'Hittin');
+    assert.equal(arRuh.body.parsedBrief.currency, 'SAR');
+
+    // Publish a Commercial Office Lease brief in KAFD (Phase 4 repeat-frequency segment!)
+    const commBrief = await api<{
+      brief: { id: string; currency: string; transactionType: string };
+      matchedBrokers: Array<{ id: string; licenseAuthority: string }>;
+    }>(
+      'POST',
+      '/api/buyers/BUY-6310/briefs',
+      {
+        market: 'riyadh',
+        transactionType: 'commercial',
+        district: 'KAFD',
+        unitType: 'Executive Office Floor',
+        budgetMin: 1_200_000,
+        budgetMax: 1_800_000,
+        paymentMode: 'cash',
+        downPayment: 1_200_000,
+        timelineDays: 30,
+        notes: 'Grade-A commercial suite in KAFD Tower with private access.',
+      },
+      { Cookie: ruhBuyerCookie }
+    );
+    assert.equal(commBrief.status, 201);
+    assert.equal(commBrief.body.brief.currency, 'SAR');
+    assert.equal(commBrief.body.brief.transactionType, 'commercial');
+    assert.ok(commBrief.body.matchedBrokers.every((b) => b.licenseAuthority === 'REGA_FAL'));
+
+    // REGA FAL Riyadh Advisor signs in and inspects Riyadh feed + submits SAR offer
+    const ruhBrokerCookie = await loginBrokerLicense('FAL-1100482190');
+    const ruhFeed = await api<{ broker: { market: string }; briefs: Array<{ id: string }> }>(
+      'GET',
+      '/api/brokers/BRK-RUH-01/feed',
+      undefined,
+      { Cookie: ruhBrokerCookie }
+    );
+    assert.equal(ruhFeed.status, 200);
+    assert.equal(ruhFeed.body.broker.market, 'riyadh');
+    assert.ok(ruhFeed.body.briefs.some((b) => b.id === commBrief.body.brief.id));
+
+    // Verify Riyadh proxy DID allocation (+966 11 ...)
+    const ruhSess = await api<{ session: { proxyDid: string } }>(
+      'POST',
+      '/api/sessions',
+      { briefId: commBrief.body.brief.id, brokerId: 'BRK-RUH-01' },
+      { Cookie: ruhBuyerCookie }
+    );
+    assert.equal(ruhSess.status, 201);
+    assert.match(ruhSess.body.session.proxyDid, /^\+966 11 /);
   });
 });

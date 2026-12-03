@@ -2,18 +2,25 @@ import { useCallback, useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   FileKey2,
+  Flag,
+  Landmark,
   Lock,
   RefreshCw,
+  Scale,
   ShieldCheck,
   ShieldOff,
   X,
 } from 'lucide-react';
 import { api } from '../api';
 import type {
+  AmlScreeningRecord,
   Broker,
   BuyerProfile,
   ClientProtectionCertificate,
   ComplianceEventRecord,
+  Currency,
+  DisputeCase,
+  DisputeStatus,
   Market,
   OpsOverviewResponse,
 } from '../types';
@@ -249,6 +256,7 @@ export function OpsAuditWorkspace({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [togglingBrokerId, setTogglingBrokerId] = useState<string | null>(null);
+  const [resolvingDisputeId, setResolvingDisputeId] = useState<string | null>(null);
   const [banner, setBanner] = useState<string | null>(null);
 
   const loadOpsData = useCallback(async () => {
@@ -293,10 +301,35 @@ export function OpsAuditWorkspace({
     }
   };
 
+  const handleResolveDispute = async (
+    disputeId: string,
+    status: Exclude<DisputeStatus, 'open'>,
+    resolutionNote: string,
+  ) => {
+    setResolvingDisputeId(disputeId);
+    setError(null);
+    try {
+      await api.resolveOpsDispute(disputeId, { status, resolutionNote });
+      setBanner(
+        status === 'penalty_applied'
+          ? `Dispute ${disputeId} resolved (${status.replace(/_/g, ' ')}) — -10 Merit compliance penalty applied to advisor.`
+          : `Dispute ${disputeId} resolved (${status.replace(/_/g, ' ')}).`,
+      );
+      await loadOpsData();
+      onDataMutated?.();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to resolve dispute.');
+    } finally {
+      setResolvingDisputeId(null);
+    }
+  };
+
   const coreSample = parseCoreSample(overview?.coreDbSample);
   const vaultSample = parseVaultSample(overview?.vaultDbSample);
   const complianceEvents: ComplianceEventRecord[] = overview?.complianceEvents ?? [];
   const certificates: ClientProtectionCertificate[] = overview?.certificates ?? [];
+  const disputes: DisputeCase[] = overview?.disputes ?? [];
+  const amlQueue: AmlScreeningRecord[] = overview?.amlQueue ?? [];
 
   const summaryMetrics = [
     {
@@ -435,29 +468,35 @@ export function OpsAuditWorkspace({
               EGP {Number(overview.metrics.brokerSaasMrrEgp ?? 0).toLocaleString('en-US')}
             </div>
             <div className="mt-1 text-[11px] text-[#686C74] tabular-nums">
-              + AED {Number(overview.metrics.brokerSaasMrrAed ?? 0).toLocaleString('en-US')}/mo
-            </div>
-          </div>
-
-          <div className="ios-card rounded-[22px] p-4 sm:p-5">
-            <div className="text-[11px] font-medium text-[#686C74]">Brief-to-Match Liquidity</div>
-            <div className="mt-1.5 text-2xl font-semibold tabular-nums text-[#141517]">
-              {String(overview.metrics.briefToMatchRatePct ?? 100)}%
-            </div>
-            <div className="mt-1 text-[11px] text-[#686C74] tabular-nums">
-              Viewing Show-Up: {String(overview.metrics.viewingCompletionRatePct ?? 100)}%
+              + AED {Number(overview.metrics.brokerSaasMrrAed ?? 0).toLocaleString('en-US')} · SAR{' '}
+              {Number(overview.metrics.brokerSaasMrrSar ?? 0).toLocaleString('en-US')}/mo
             </div>
           </div>
 
           <div className="ios-card rounded-[22px] p-4 sm:p-5">
             <div className="text-[11px] font-medium text-[#686C74]">
-              Developer Oracle &amp; Referrals
+              Embedded Fintech &amp; Escrow
+            </div>
+            <div className="mt-1.5 text-2xl font-semibold tabular-nums text-[#141517]">
+              {String(overview.metrics.mortgagePreApprovalsCount ?? 0)} Pre-Qual ·{' '}
+              {String(overview.metrics.escrowEoiCount ?? 0)} EOI
+            </div>
+            <div className="mt-1 text-[11px] text-[#686C74] tabular-nums">
+              Match {String(overview.metrics.briefToMatchRatePct ?? 100)}% · Show-Up{' '}
+              {String(overview.metrics.viewingCompletionRatePct ?? 100)}%
+            </div>
+          </div>
+
+          <div className="ios-card rounded-[22px] p-4 sm:p-5">
+            <div className="text-[11px] font-medium text-[#686C74]">
+              Oracle, Referrals &amp; Disputes
             </div>
             <div className="mt-1.5 text-2xl font-semibold tabular-nums text-[#141517]">
               {String(overview.metrics.developerListingsCount ?? 0)} Units
             </div>
             <div className="mt-1 text-[11px] text-[#686C74] tabular-nums">
-              {String(overview.metrics.referralsCompleted ?? 0)} Zero-PII Referrals Verified
+              {String(overview.metrics.referralsCompleted ?? 0)} Referrals ·{' '}
+              {String(overview.metrics.openDisputesCount ?? 0)} Open Disputes
             </div>
           </div>
         </section>
@@ -935,6 +974,207 @@ export function OpsAuditWorkspace({
         </section>
       </div>
 
+      {/* Phase 3: Disputes Arbitration Desk & GoAML / FRA / SAFIU Screening Queue */}
+      <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
+        {/* Disputes Arbitration Desk */}
+        <section className="ios-card rounded-[26px] p-5 sm:p-6 xl:col-span-6">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-[#FEF2F2] text-[#D92D20] ring-1 ring-inset ring-[#D92D20]/20">
+                <Scale className="h-4.5 w-4.5" />
+              </div>
+              <div>
+                <h2 className="font-editorial text-2xl font-medium tracking-tight text-[#141517]">
+                  Disputes Arbitration Desk
+                </h2>
+                <p className="mt-0.5 text-xs text-[#686C74]">
+                  Adjudicate bait-pricing or poaching reports; Penalty applies -10 Merit strike.
+                </p>
+              </div>
+            </div>
+            <span className="rounded-full bg-[#F4F2ED] px-3 py-1 text-xs font-semibold tabular-nums text-[#4E525A]">
+              {disputes.length} cases
+            </span>
+          </div>
+
+          <div className="mt-4 max-h-[380px] space-y-3 overflow-y-auto pr-1">
+            {disputes.length === 0 ? (
+              <div className="ios-inset rounded-2xl p-6 text-center text-xs text-[#686C74]">
+                No disputes filed. Buyers can escalate bait-pricing or poaching incidents from any
+                active masked line.
+              </div>
+            ) : (
+              disputes.map((d) => {
+                const isOpen = d.status === 'open';
+                return (
+                  <div
+                    key={d.id}
+                    className={`rounded-2xl p-4 ring-1 ring-inset ${
+                      isOpen
+                        ? 'bg-[#FFFBEB]/80 ring-[#B68938]/25'
+                        : 'bg-[#FAF9F6] ring-black/[0.05]'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="inline-flex items-center gap-1 font-mono text-xs font-semibold text-[#141517]">
+                          <Flag className="h-3 w-3 text-[#D92D20]" />
+                          {d.id}
+                        </span>
+                        <span className="rounded-full bg-white px-2.5 py-0.5 text-[11px] font-medium capitalize text-[#4E525A] ring-1 ring-black/[0.06]">
+                          {d.category.replace(/_/g, ' ')}
+                        </span>
+                      </div>
+                      <span
+                        className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold capitalize ${
+                          isOpen
+                            ? 'bg-[#FEF2F2] text-[#B42318] ring-1 ring-[#D92D20]/20'
+                            : 'bg-[#0E8A5F]/10 text-[#0B6E4B] ring-1 ring-[#0E8A5F]/20'
+                        }`}
+                      >
+                        {d.status.replace(/_/g, ' ')}
+                      </span>
+                    </div>
+
+                    <p className="mt-2 text-xs leading-relaxed text-[#4E525A]">{d.summary}</p>
+                    <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] tabular-nums text-[#686C74]">
+                      <span>Buyer: {d.blindBuyerId}</span>
+                      <span>·</span>
+                      <span>Advisor: {d.brokerId}</span>
+                      <span>·</span>
+                      <span>Line: {d.sessionId}</span>
+                    </div>
+
+                    {d.resolutionNote && (
+                      <div className="mt-2 rounded-xl bg-white px-3 py-2 text-[11px] text-[#0B6E4B] ring-1 ring-black/[0.05]">
+                        Resolution: {d.resolutionNote}
+                      </div>
+                    )}
+
+                    {isOpen && (
+                      <div className="mt-3 flex flex-wrap gap-1.5">
+                        <button
+                          type="button"
+                          disabled={resolvingDisputeId === d.id}
+                          onClick={() =>
+                            void handleResolveDispute(
+                              d.id,
+                              'resolved_buyer_favor',
+                              'Arbitration upheld buyer evidence; session fee waived.',
+                            )
+                          }
+                          className="rounded-full bg-[#0E8A5F] px-3 py-1 text-[11px] font-semibold text-white hover:bg-[#0B734E] disabled:opacity-50"
+                        >
+                          Buyer Favor
+                        </button>
+                        <button
+                          type="button"
+                          disabled={resolvingDisputeId === d.id}
+                          onClick={() =>
+                            void handleResolveDispute(
+                              d.id,
+                              'resolved_broker_favor',
+                              'Verified against Developer Oracle sheet; no pricing violation found.',
+                            )
+                          }
+                          className="rounded-full bg-white px-3 py-1 text-[11px] font-semibold text-[#141517] ring-1 ring-black/10 hover:bg-[#F4F2ED] disabled:opacity-50"
+                        >
+                          Broker Favor
+                        </button>
+                        <button
+                          type="button"
+                          disabled={resolvingDisputeId === d.id}
+                          onClick={() =>
+                            void handleResolveDispute(
+                              d.id,
+                              'penalty_applied',
+                              'Confirmed policy violation — -10 Merit compliance strike enforced.',
+                            )
+                          }
+                          className="rounded-full bg-[#D92D20] px-3 py-1 text-[11px] font-semibold text-white hover:bg-[#B42318] disabled:opacity-50"
+                        >
+                          Apply -10 Merit Penalty
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </section>
+
+        {/* GoAML / FRA / SAFIU Statutory Screening Queue */}
+        <section className="ios-card rounded-[26px] p-5 sm:p-6 xl:col-span-6">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-[#0E8A5F]/10 text-[#0E8A5F] ring-1 ring-inset ring-[#0E8A5F]/20">
+                <Landmark className="h-4.5 w-4.5" />
+              </div>
+              <div>
+                <h2 className="font-editorial text-2xl font-medium tracking-tight text-[#141517]">
+                  GoAML / FRA / SAFIU Queue
+                </h2>
+                <p className="mt-0.5 text-xs text-[#686C74]">
+                  Statutory deal-lock AML &amp; PEP screening — zero plaintext PII in core DB.
+                </p>
+              </div>
+            </div>
+            <span className="rounded-full bg-[#0E8A5F]/10 px-3 py-1 text-xs font-semibold tabular-nums text-[#0B6E4B] ring-1 ring-[#0E8A5F]/20">
+              {amlQueue.length} filings
+            </span>
+          </div>
+
+          <div className="mt-4 max-h-[380px] space-y-2.5 overflow-y-auto pr-1">
+            {amlQueue.length === 0 ? (
+              <div className="ios-inset rounded-2xl p-6 text-center text-xs text-[#686C74]">
+                No statutory AML filings queued yet. Smart Reveal deeds automatically enqueue
+                5-year encrypted AML packets here.
+              </div>
+            ) : (
+              amlQueue.map((row) => (
+                <div
+                  key={row.certId}
+                  className="rounded-2xl bg-[#FAF9F6] p-3.5 ring-1 ring-inset ring-black/[0.05]"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="rounded-full bg-[#B68938]/12 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[#8A631D]">
+                        {row.certId}
+                      </span>
+                      <span className="text-xs font-semibold text-[#141517]">
+                        {row.blindBuyerId}
+                      </span>
+                      <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-medium capitalize text-[#686C74] ring-1 ring-black/[0.06]">
+                        {row.market}
+                      </span>
+                    </div>
+                    <span className="text-xs font-semibold tabular-nums text-[#141517]">
+                      {formatMoney(row.agreedPrice, row.currency)}
+                    </span>
+                  </div>
+
+                  <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                    <span className="font-medium text-[#4E525A]">{row.regulatorFiling}</span>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="rounded-full bg-[#0E8A5F]/10 px-2 py-0.5 font-semibold text-[#0B6E4B]">
+                        PEP {row.pepStatus}
+                      </span>
+                      <span className="rounded-full bg-[#0E8A5F]/10 px-2 py-0.5 font-semibold text-[#0B6E4B]">
+                        Sanctions {row.sanctionsStatus}
+                      </span>
+                      <span className="rounded-full bg-white px-2 py-0.5 font-mono text-[10px] text-[#686C74] ring-1 ring-black/[0.06]">
+                        {row.retentionYears}yr Vault
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        </section>
+      </div>
+
       {/* Master Protection Deeds & Commission Ledger */}
       <section className="ios-card overflow-hidden rounded-[28px]">
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-black/[0.06] px-6 py-6 sm:px-8">
@@ -982,7 +1222,12 @@ export function OpsAuditWorkspace({
                   const certId = String(
                     cert.certId ?? cert.certificateId ?? cert.id ?? `CERT-${idx + 1}`,
                   );
-                  const curr = (cert.currency === 'AED' ? 'AED' : 'EGP') as 'EGP' | 'AED';
+                  const curr: Currency =
+                    cert.currency === 'AED'
+                      ? 'AED'
+                      : cert.currency === 'SAR'
+                        ? 'SAR'
+                        : 'EGP';
                   const platformNet =
                     typeof cert.veilPlatformFeeAmount === 'number'
                       ? cert.veilPlatformFeeAmount

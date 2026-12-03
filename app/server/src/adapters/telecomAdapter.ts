@@ -58,6 +58,10 @@ function generateLocalPoolDid(market: Market): string {
     const prefix = crypto.randomInt(800, 899);
     return `+971 4 ${prefix} ${suffix}`;
   }
+  if (market === 'riyadh') {
+    const prefix = crypto.randomInt(510, 599);
+    return `+966 11 ${prefix} ${suffix}`;
+  }
   const block = crypto.randomInt(2120, 2199);
   return `+20 2 ${block} ${suffix}`;
 }

@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { scanAndScrubLeakage } from '../agents/antiLeakageAgent.js';
 import { parseConciergeMessage } from '../agents/conciergeAgent.js';
 import { matchBrokersForBrief } from '../agents/meritMatcherAgent.js';
+import { evaluateBlindMortgage } from '../agents/mortgageAgent.js';
 import type { CoreDb } from '../db/coreDb.js';
 import {
   parseWithSchema,
@@ -11,7 +12,7 @@ import {
   requireRole,
   setBuyerSessionCookie,
 } from '../middleware/security.js';
-import type { Currency, DemandBrief, Market } from '../types.js';
+import { currencyForMarket, type Currency, type DemandBrief, type Market } from '../types.js';
 import { normalizePhoneNumber, type VaultCrypto } from '../vault/crypto.js';
 import type { VaultDb } from '../vault/vaultDb.js';
 
@@ -27,7 +28,7 @@ const OnboardSchema = z.object({
       },
       { message: 'Phone number must contain between 8 and 16 digits' }
     ),
-  market: z.enum(['cairo', 'dubai']),
+  market: z.enum(['cairo', 'dubai', 'riyadh']),
   quietHours: z
     .object({
       start: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use HH:MM 24h format'),
@@ -38,7 +39,7 @@ const OnboardSchema = z.object({
 
 const ConciergeParseSchema = z.object({
   message: z.string().min(3).max(2000),
-  market: z.enum(['cairo', 'dubai']).default('cairo'),
+  market: z.enum(['cairo', 'dubai', 'riyadh']).default('cairo'),
 });
 
 const VerifyBpiSchema = z
@@ -92,9 +93,22 @@ const ProposalDecisionSchema = z.object({
   burnSessionIfOpen: z.boolean().optional(),
 });
 
+const BlindMortgageQuoteSchema = z.object({
+  monthlyIncome: z.number().positive(),
+  monthlyDebt: z.number().min(0).default(0),
+  downPayment: z.number().positive(),
+  tenorYears: z.number().int().min(5).max(25).default(15),
+  employmentType: z.enum(['salaried', 'business_owner', 'expat_investor']).default('salaried'),
+});
+
+const AcceptBlindMortgageSchema = BlindMortgageQuoteSchema.extend({
+  bankCode: z.string().min(3).max(20),
+});
+
 const CreateBriefSchema = z
   .object({
-    market: z.enum(['cairo', 'dubai']).optional(),
+    market: z.enum(['cairo', 'dubai', 'riyadh']).optional(),
+    transactionType: z.enum(['buy', 'rent', 'commercial']).default('buy'),
     district: z.string().min(2).max(100),
     unitType: z.string().min(2).max(80),
     budgetMin: z.number().positive(),
@@ -122,9 +136,9 @@ function formatCompactMillions(amount: number): string {
 }
 
 function formatBudgetBandBadge(market: Market, min?: number, max?: number): string {
-  const currency: Currency = market === 'dubai' ? 'AED' : 'EGP';
-  const defaultMin = market === 'dubai' ? 2_500_000 : 12_000_000;
-  const defaultMax = market === 'dubai' ? 4_000_000 : 16_000_000;
+  const currency: Currency = currencyForMarket(market);
+  const defaultMin = market === 'dubai' ? 2_500_000 : market === 'riyadh' ? 3_000_000 : 12_000_000;
+  const defaultMax = market === 'dubai' ? 4_000_000 : market === 'riyadh' ? 4_800_000 : 16_000_000;
   const bandMin = min ?? defaultMin;
   const bandMax = max ?? Math.max(bandMin, defaultMax);
   return `Budget Band Verified: ${currency} ${formatCompactMillions(bandMin)}-${formatCompactMillions(
@@ -252,7 +266,9 @@ export function createBuyerRoutes(deps: {
       const holdAmountDisplay =
         existing.market === 'dubai'
           ? 'AED 2,500 Refundable Hold'
-          : 'EGP 10,000 Refundable Hold';
+          : existing.market === 'riyadh'
+            ? 'SAR 2,500 Refundable Hold'
+            : 'EGP 10,000 Refundable Hold';
 
       const updated = deps.coreDb.updateBuyer(existing.blindBuyerId, {
         intentTier: 'silver',
@@ -302,8 +318,9 @@ export function createBuyerRoutes(deps: {
     }
 
     const market: Market = body.market ?? buyer.market;
-    const currency: Currency = market === 'dubai' ? 'AED' : 'EGP';
-    const briefId = `BRF-${market === 'dubai' ? 'DXB' : 'CAI'}-${crypto
+    const currency: Currency = currencyForMarket(market);
+    const prefix = market === 'dubai' ? 'DXB' : market === 'riyadh' ? 'RUH' : 'CAI';
+    const briefId = `BRF-${prefix}-${crypto
       .randomBytes(3)
       .toString('hex')
       .toUpperCase()}`;
@@ -338,6 +355,7 @@ export function createBuyerRoutes(deps: {
       id: briefId,
       blindBuyerId: buyer.blindBuyerId,
       market,
+      transactionType: body.transactionType,
       district: body.district.trim(),
       unitType: body.unitType.trim(),
       budgetMin: body.budgetMin,
@@ -571,6 +589,138 @@ export function createBuyerRoutes(deps: {
     res.json({
       proposal: updatedProposal,
       burnedSessionId,
+    });
+  });
+
+  // GET /api/buyers/:blindBuyerId/mortgage — List active Blind Mortgage Pre-Qualifications
+  router.get('/buyers/:blindBuyerId/mortgage', requireRole('buyer'), (req, res) => {
+    const targetBuyerId = String(req.params.blindBuyerId);
+    if (req.veilActor!.actorId !== targetBuyerId) {
+      res.status(403).json({
+        error: 'Forbidden. You can only view your own blind mortgage pre-qualifications.',
+        code: 'FORBIDDEN_RESOURCE',
+      });
+      return;
+    }
+
+    const buyer = deps.coreDb.getBuyer(targetBuyerId);
+    if (!buyer) {
+      res.status(404).json({ error: 'Buyer profile not found.', code: 'BUYER_NOT_FOUND' });
+      return;
+    }
+
+    const preApprovals = deps.coreDb.listMortgagePreApprovalsByBuyer(targetBuyerId);
+    res.json({ buyer, preApprovals });
+  });
+
+  // POST /api/buyers/:blindBuyerId/mortgage/quote — Zero-PII Blind Mortgage Underwriting
+  router.post('/buyers/:blindBuyerId/mortgage/quote', requireRole('buyer'), (req, res) => {
+    const targetBuyerId = String(req.params.blindBuyerId);
+    if (req.veilActor!.actorId !== targetBuyerId) {
+      res.status(403).json({
+        error: 'Forbidden. You can only request mortgage quotes under your own pass.',
+        code: 'FORBIDDEN_RESOURCE',
+      });
+      return;
+    }
+
+    const body = parseWithSchema(BlindMortgageQuoteSchema, req.body, res);
+    if (!body) return;
+
+    const buyer = deps.coreDb.getBuyer(targetBuyerId);
+    if (!buyer) {
+      res.status(404).json({ error: 'Buyer profile not found.', code: 'BUYER_NOT_FOUND' });
+      return;
+    }
+
+    const evaluation = evaluateBlindMortgage({
+      market: buyer.market,
+      monthlyIncome: body.monthlyIncome,
+      monthlyDebt: body.monthlyDebt,
+      downPayment: body.downPayment,
+      tenorYears: body.tenorYears,
+      employmentType: body.employmentType,
+    });
+
+    res.json({
+      market: buyer.market,
+      ...evaluation,
+      existingPreApprovals: deps.coreDb.listMortgagePreApprovalsByBuyer(targetBuyerId),
+    });
+  });
+
+  // POST /api/buyers/:blindBuyerId/mortgage/accept — Accept Blind Pre-Approval & Auto-Unlock Gold Priority!
+  router.post('/buyers/:blindBuyerId/mortgage/accept', requireRole('buyer'), (req, res) => {
+    const targetBuyerId = String(req.params.blindBuyerId);
+    if (req.veilActor!.actorId !== targetBuyerId) {
+      res.status(403).json({
+        error: 'Forbidden. You can only accept a mortgage pre-approval for your own pass.',
+        code: 'FORBIDDEN_RESOURCE',
+      });
+      return;
+    }
+
+    const body = parseWithSchema(AcceptBlindMortgageSchema, req.body, res);
+    if (!body) return;
+
+    const buyer = deps.coreDb.getBuyer(targetBuyerId);
+    if (!buyer) {
+      res.status(404).json({ error: 'Buyer profile not found.', code: 'BUYER_NOT_FOUND' });
+      return;
+    }
+
+    const evaluation = evaluateBlindMortgage({
+      market: buyer.market,
+      monthlyIncome: body.monthlyIncome,
+      monthlyDebt: body.monthlyDebt,
+      downPayment: body.downPayment,
+      tenorYears: body.tenorYears,
+      employmentType: body.employmentType,
+    });
+
+    const chosen = evaluation.quotes.find(
+      (q) => q.bankCode.toUpperCase() === body.bankCode.trim().toUpperCase()
+    );
+    if (!chosen) {
+      res.status(400).json({
+        error: 'Selected bank product is not available in your market.',
+        code: 'INVALID_BANK_CODE',
+      });
+      return;
+    }
+
+    const badgeLabel = `Mortgage Pre-Qualified: ${chosen.currency} ${formatCompactMillions(
+      chosen.maxPropertyBudget
+    )} · ${chosen.bankName}`;
+
+    const preApproval = deps.coreDb.createMortgagePreApproval({
+      id: `MTG-${crypto.randomBytes(3).toString('hex').toUpperCase()}`,
+      blindBuyerId: buyer.blindBuyerId,
+      market: buyer.market,
+      currency: chosen.currency,
+      bankCode: chosen.bankCode,
+      bankName: chosen.bankName,
+      productName: chosen.productName,
+      maxApprovedBudget: chosen.maxPropertyBudget,
+      monthlyPaymentEstimate: chosen.monthlyPayment,
+      rateAprPct: chosen.rateAprPct,
+      tenorYears: chosen.tenorYears,
+      originationCommissionEstimate: chosen.originationCommissionEstimate,
+      badgeLabel,
+      status: 'active',
+      issuedAt: new Date().toISOString(),
+    });
+
+    // Automatically elevate buyer to Gold Priority with Zero-PII Bank Attestation Badge!
+    const updatedBuyer = deps.coreDb.updateBuyer(buyer.blindBuyerId, {
+      intentTier: 'gold',
+      financialBadge: badgeLabel,
+      trustScore: Math.min(100, Math.max(buyer.trustScore + 26, 94)),
+    });
+
+    res.status(201).json({
+      preApproval,
+      buyer: updatedBuyer,
     });
   });
 

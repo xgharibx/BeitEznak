@@ -63,7 +63,11 @@ export function AuthSheet({
   const [buyerStep, setBuyerStep] = useState<'phone' | 'otp'>('phone');
   const [buyerMarket, setBuyerMarket] = useState<Market>(market);
   const [buyerPhone, setBuyerPhone] = useState(
-    market === 'cairo' ? '+20 100 555 0199' : '+971 50 555 0199',
+    market === 'cairo'
+      ? '+20 100 555 0199'
+      : market === 'riyadh'
+        ? '+966 50 555 0199'
+        : '+971 50 555 0199',
   );
   const [quietStart, setQuietStart] = useState('22:00');
   const [quietEnd, setQuietEnd] = useState('09:00');
@@ -73,25 +77,41 @@ export function AuthSheet({
   // Broker Sign In / Apply state
   const [brokerMode, setBrokerMode] = useState<'login' | 'apply'>('login');
   const [brokerLicense, setBrokerLicense] = useState(
-    market === 'cairo' ? 'GOEIC-2023-4102' : 'RERA-48219',
+    market === 'cairo'
+      ? 'GOEIC-2023-4102'
+      : market === 'riyadh'
+        ? 'FAL-1100482190'
+        : 'RERA-48219',
   );
   const [brokerPasscode, setBrokerPasscode] = useState(demoMode ? 'BEITEZNAK-2026' : '');
   const [regName, setRegName] = useState('');
   const [regAgency, setRegAgency] = useState('');
   const [regMarket, setRegMarket] = useState<Market>(market);
   const [regAuthority, setRegAuthority] = useState<LicenseAuthority>(
-    market === 'cairo' ? 'GOEIC' : 'DLD_RERA',
+    market === 'cairo' ? 'GOEIC' : market === 'riyadh' ? 'REGA_FAL' : 'DLD_RERA',
   );
   const [regLicense, setRegLicense] = useState(
-    market === 'cairo' ? 'GOEIC-2026-8841' : 'RERA-61924',
+    market === 'cairo'
+      ? 'GOEIC-2026-8841'
+      : market === 'riyadh'
+        ? 'FAL-1100994210'
+        : 'RERA-61924',
   );
   const [regDistricts, setRegDistricts] = useState(
-    market === 'cairo' ? 'New Cairo, Fifth Settlement' : 'Dubai Hills, Dubai Marina',
+    market === 'cairo'
+      ? 'New Cairo, Fifth Settlement'
+      : market === 'riyadh'
+        ? 'Hittin, Diriyah, KAFD'
+        : 'Dubai Hills, Dubai Marina',
   );
 
   // Developer Partner access code state
   const [devPartnerCode, setDevPartnerCode] = useState(
-    market === 'cairo' ? 'SODIC-PARTNER-2026' : 'EMAAR-PARTNER-2026',
+    market === 'cairo'
+      ? 'SODIC-PARTNER-2026'
+      : market === 'riyadh'
+        ? 'ROSHN-PARTNER-2026'
+        : 'EMAAR-PARTNER-2026',
   );
 
   // Ops Compliance Passkey state
@@ -107,15 +127,45 @@ export function AuthSheet({
     setOtpCode('');
     setDemoOtpHint(null);
     setBuyerMarket(market);
-    setBuyerPhone(market === 'cairo' ? '+20 100 555 0199' : '+971 50 555 0199');
-    setBrokerLicense(market === 'cairo' ? 'GOEIC-2023-4102' : 'RERA-48219');
-    setRegMarket(market);
-    setRegAuthority(market === 'cairo' ? 'GOEIC' : 'DLD_RERA');
-    setRegLicense(market === 'cairo' ? 'GOEIC-2026-8841' : 'RERA-61924');
-    setRegDistricts(
-      market === 'cairo' ? 'New Cairo, Fifth Settlement' : 'Dubai Hills, Dubai Marina',
+    setBuyerPhone(
+      market === 'cairo'
+        ? '+20 100 555 0199'
+        : market === 'riyadh'
+          ? '+966 50 555 0199'
+          : '+971 50 555 0199',
     );
-    setDevPartnerCode(market === 'cairo' ? 'SODIC-PARTNER-2026' : 'EMAAR-PARTNER-2026');
+    setBrokerLicense(
+      market === 'cairo'
+        ? 'GOEIC-2023-4102'
+        : market === 'riyadh'
+          ? 'FAL-1100482190'
+          : 'RERA-48219',
+    );
+    setRegMarket(market);
+    setRegAuthority(
+      market === 'cairo' ? 'GOEIC' : market === 'riyadh' ? 'REGA_FAL' : 'DLD_RERA',
+    );
+    setRegLicense(
+      market === 'cairo'
+        ? 'GOEIC-2026-8841'
+        : market === 'riyadh'
+          ? 'FAL-1100994210'
+          : 'RERA-61924',
+    );
+    setRegDistricts(
+      market === 'cairo'
+        ? 'New Cairo, Fifth Settlement'
+        : market === 'riyadh'
+          ? 'Hittin, Diriyah, KAFD'
+          : 'Dubai Hills, Dubai Marina',
+    );
+    setDevPartnerCode(
+      market === 'cairo'
+        ? 'SODIC-PARTNER-2026'
+        : market === 'riyadh'
+          ? 'ROSHN-PARTNER-2026'
+          : 'EMAAR-PARTNER-2026',
+    );
   }, [open, initialTab, market]);
 
   useEffect(() => {
@@ -275,7 +325,13 @@ export function AuthSheet({
         districts:
           districts.length > 0
             ? districts
-            : [regMarket === 'cairo' ? 'New Cairo' : 'Dubai Hills'],
+            : [
+                regMarket === 'cairo'
+                  ? 'New Cairo'
+                  : regMarket === 'riyadh'
+                    ? 'Hittin'
+                    : 'Dubai Hills',
+              ],
         licenseAuthority: regAuthority,
         licenseNumber: regLicense.trim(),
       });
@@ -653,19 +709,23 @@ export function AuthSheet({
                               <span className="block text-xs font-medium text-[#4E525A]">
                                 Property City
                               </span>
-                              <div className="mt-1.5 grid grid-cols-2 gap-2">
-                                {(['cairo', 'dubai'] as const).map((m) => (
+                              <div className="mt-1.5 grid grid-cols-3 gap-2">
+                                {(['cairo', 'dubai', 'riyadh'] as const).map((m) => (
                                   <button
                                     key={m}
                                     type="button"
                                     onClick={() => setBuyerMarket(m)}
-                                    className={`rounded-2xl px-3.5 py-2.5 text-xs font-semibold transition-all ${
+                                    className={`rounded-2xl px-3 py-2.5 text-xs font-semibold transition-all ${
                                       buyerMarket === m
                                         ? 'bg-[#141517] text-white shadow-ios-sm'
                                         : 'bg-[#F4F2ED] text-[#4E525A] ring-1 ring-inset ring-black/[0.06] hover:bg-[#ECEAE3]'
                                     }`}
                                   >
-                                    {m === 'cairo' ? 'Cairo (EGP)' : 'Dubai (AED)'}
+                                    {m === 'cairo'
+                                      ? 'Cairo (EGP)'
+                                      : m === 'riyadh'
+                                        ? 'Riyadh (SAR)'
+                                        : 'Dubai (AED)'}
                                   </button>
                                 ))}
                               </div>
@@ -721,14 +781,24 @@ export function AuthSheet({
                             </div>
 
                             {demoMode && (
-                              <button
-                                type="button"
-                                onClick={() => setGhostRecoveryInput('BZN-GHOST-CAIRO-2026')}
-                                className="inline-flex items-center gap-1.5 rounded-full bg-[#F4F2ED] px-3 py-1.5 text-[11px] font-semibold text-[#4E525A] ring-1 ring-inset ring-black/[0.06] transition-colors hover:bg-white hover:text-[#141517]"
-                              >
-                                <KeyRound className="h-3 w-3 text-[#0E8A5F]" />
-                                Fill Demo Ghost Key (BZN-GHOST-CAIRO-2026)
-                              </button>
+                              <div className="flex flex-wrap gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => setGhostRecoveryInput('BZN-GHOST-CAIRO-2026')}
+                                  className="inline-flex items-center gap-1.5 rounded-full bg-[#F4F2ED] px-3 py-1.5 text-[11px] font-semibold text-[#4E525A] ring-1 ring-inset ring-black/[0.06] transition-colors hover:bg-white hover:text-[#141517]"
+                                >
+                                  <KeyRound className="h-3 w-3 text-[#0E8A5F]" />
+                                  Cairo Ghost Key
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setGhostRecoveryInput('BZN-GHOST-RIYADH-2026')}
+                                  className="inline-flex items-center gap-1.5 rounded-full bg-[#F4F2ED] px-3 py-1.5 text-[11px] font-semibold text-[#4E525A] ring-1 ring-inset ring-black/[0.06] transition-colors hover:bg-white hover:text-[#141517]"
+                                >
+                                  <KeyRound className="h-3 w-3 text-[#B68938]" />
+                                  Riyadh Ghost Key
+                                </button>
+                              </div>
                             )}
 
                             <button
@@ -751,24 +821,32 @@ export function AuthSheet({
                           <span className="block text-xs font-medium text-[#4E525A]">
                             Property City
                           </span>
-                          <div className="mt-1.5 grid grid-cols-2 gap-2">
-                            {(['cairo', 'dubai'] as const).map((m) => (
+                          <div className="mt-1.5 grid grid-cols-3 gap-2">
+                            {(['cairo', 'dubai', 'riyadh'] as const).map((m) => (
                               <button
                                 key={m}
                                 type="button"
                                 onClick={() => {
                                   setBuyerMarket(m);
                                   setBuyerPhone(
-                                    m === 'cairo' ? '+20 100 555 0199' : '+971 50 555 0199',
+                                    m === 'cairo'
+                                      ? '+20 100 555 0199'
+                                      : m === 'riyadh'
+                                        ? '+966 50 555 0199'
+                                        : '+971 50 555 0199',
                                   );
                                 }}
-                                className={`rounded-2xl px-3.5 py-2.5 text-xs font-semibold transition-all ${
+                                className={`rounded-2xl px-3 py-2.5 text-xs font-semibold transition-all ${
                                   buyerMarket === m
                                     ? 'bg-[#141517] text-white shadow-ios-sm'
                                     : 'bg-[#F4F2ED] text-[#4E525A] ring-1 ring-inset ring-black/[0.06] hover:bg-[#ECEAE3]'
                                 }`}
                               >
-                                {m === 'cairo' ? 'Cairo (EGP)' : 'Dubai (AED)'}
+                                {m === 'cairo'
+                                  ? 'Cairo (EGP)'
+                                  : m === 'riyadh'
+                                    ? 'Riyadh (SAR)'
+                                    : 'Dubai (AED)'}
                               </button>
                             ))}
                           </div>
@@ -788,7 +866,11 @@ export function AuthSheet({
                             value={buyerPhone}
                             onChange={(e) => setBuyerPhone(e.target.value)}
                             placeholder={
-                              buyerMarket === 'cairo' ? '+20 100 555 0199' : '+971 50 555 0199'
+                              buyerMarket === 'cairo'
+                                ? '+20 100 555 0199'
+                                : buyerMarket === 'riyadh'
+                                  ? '+966 50 555 0199'
+                                  : '+971 50 555 0199'
                             }
                             className={`${INPUT_CLASS} tabular-nums`}
                           />
@@ -842,7 +924,12 @@ export function AuthSheet({
                           <div className="flex items-center justify-between gap-2">
                             <span>
                               Verification code sent for{' '}
-                              {buyerMarket === 'cairo' ? 'Cairo' : 'Dubai'} pass
+                              {buyerMarket === 'cairo'
+                                ? 'Cairo'
+                                : buyerMarket === 'riyadh'
+                                  ? 'Riyadh'
+                                  : 'Dubai'}{' '}
+                              pass
                             </span>
                             <button
                               type="button"
@@ -903,16 +990,27 @@ export function AuthSheet({
                         <div className="text-[11px] font-semibold uppercase tracking-wider text-[#686C74]">
                           Board Preview — Instant Verified Buyer Passes
                         </div>
-                        <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-3">
+                        <div className="mt-2.5 grid grid-cols-2 gap-2">
                           <button
                             type="button"
                             disabled={busy}
                             onClick={() => void handleDemoBuyer('cairo', 'ghost')}
                             className="flex flex-col justify-between rounded-2xl bg-[#0E8A5F]/[0.08] px-3 py-2.5 text-left text-xs transition-all ring-1 ring-inset ring-[#0E8A5F]/22 hover:bg-[#0E8A5F]/[0.13] disabled:opacity-50"
                           >
-                            <div className="font-semibold text-[#0B6E4B]">Zero-Phone Ghost</div>
+                            <div className="font-semibold text-[#0B6E4B]">Cairo Ghost Pass</div>
                             <div className="mt-0.5 text-[11px] text-[#0B6E4B]/80 tabular-nums">
-                              BUY-9052 • Zayed
+                              BUY-9052 • Zero-Phone
+                            </div>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleDemoBuyer('riyadh', 'ghost')}
+                            className="flex flex-col justify-between rounded-2xl bg-[#0E8A5F]/[0.08] px-3 py-2.5 text-left text-xs transition-all ring-1 ring-inset ring-[#0E8A5F]/22 hover:bg-[#0E8A5F]/[0.13] disabled:opacity-50"
+                          >
+                            <div className="font-semibold text-[#0B6E4B]">Riyadh Ghost Gold</div>
+                            <div className="mt-0.5 text-[11px] text-[#0B6E4B]/80 tabular-nums">
+                              BUY-6310 • SAR
                             </div>
                           </button>
                           <button
@@ -1076,13 +1174,33 @@ export function AuthSheet({
                               onChange={(e) => {
                                 const next = e.target.value as Market;
                                 setRegMarket(next);
-                                setRegAuthority(next === 'cairo' ? 'GOEIC' : 'DLD_RERA');
-                                setRegLicense(next === 'cairo' ? 'GOEIC-2026-8841' : 'RERA-61924');
+                                setRegAuthority(
+                                  next === 'cairo'
+                                    ? 'GOEIC'
+                                    : next === 'riyadh'
+                                      ? 'REGA_FAL'
+                                      : 'DLD_RERA',
+                                );
+                                setRegLicense(
+                                  next === 'cairo'
+                                    ? 'GOEIC-2026-8841'
+                                    : next === 'riyadh'
+                                      ? 'FAL-1100994210'
+                                      : 'RERA-61924',
+                                );
+                                setRegDistricts(
+                                  next === 'cairo'
+                                    ? 'New Cairo, Fifth Settlement'
+                                    : next === 'riyadh'
+                                      ? 'Hittin, Diriyah, KAFD'
+                                      : 'Dubai Hills, Dubai Marina',
+                                );
                               }}
                               className={INPUT_CLASS}
                             >
                               <option value="cairo">Cairo</option>
                               <option value="dubai">Dubai</option>
+                              <option value="riyadh">Riyadh</option>
                             </select>
                           </div>
                           <div>
@@ -1151,38 +1269,39 @@ export function AuthSheet({
                         <div className="text-[11px] font-semibold uppercase tracking-wider text-[#686C74]">
                           Board Preview — Instant Licensed Advisor
                         </div>
-                        <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-3">
                           <button
                             type="button"
                             disabled={busy}
                             onClick={() => void handleDemoBroker('cairo')}
-                            className="flex items-center justify-between rounded-2xl bg-[#F4F2ED] px-3.5 py-2.5 text-left text-xs transition-all ring-1 ring-inset ring-black/[0.06] hover:bg-white hover:shadow-ios-sm disabled:opacity-50"
+                            className="flex flex-col justify-between rounded-2xl bg-[#F4F2ED] px-3 py-2.5 text-left text-xs transition-all ring-1 ring-inset ring-black/[0.06] hover:bg-white hover:shadow-ios-sm disabled:opacity-50"
                           >
-                            <div>
-                              <div className="font-semibold text-[#141517]">Karim El-Shenawy</div>
-                              <div className="text-[11px] text-[#686C74] tabular-nums">
-                                GOEIC-2023-4102
-                              </div>
+                            <div className="font-semibold text-[#141517]">Karim El-Shenawy</div>
+                            <div className="mt-0.5 text-[11px] text-[#686C74] tabular-nums">
+                              GOEIC • Cairo
                             </div>
-                            <span className="rounded-full bg-[#B68938]/15 px-2 py-0.5 text-[10px] font-semibold text-[#8A631D]">
-                              Elite
-                            </span>
                           </button>
                           <button
                             type="button"
                             disabled={busy}
                             onClick={() => void handleDemoBroker('dubai')}
-                            className="flex items-center justify-between rounded-2xl bg-[#F4F2ED] px-3.5 py-2.5 text-left text-xs transition-all ring-1 ring-inset ring-black/[0.06] hover:bg-white hover:shadow-ios-sm disabled:opacity-50"
+                            className="flex flex-col justify-between rounded-2xl bg-[#F4F2ED] px-3 py-2.5 text-left text-xs transition-all ring-1 ring-inset ring-black/[0.06] hover:bg-white hover:shadow-ios-sm disabled:opacity-50"
                           >
-                            <div>
-                              <div className="font-semibold text-[#141517]">Layla Al-Maktoum</div>
-                              <div className="text-[11px] text-[#686C74] tabular-nums">
-                                RERA-48219
-                              </div>
+                            <div className="font-semibold text-[#141517]">Layla Al-Maktoum</div>
+                            <div className="mt-0.5 text-[11px] text-[#686C74] tabular-nums">
+                              RERA • Dubai
                             </div>
-                            <span className="rounded-full bg-[#B68938]/15 px-2 py-0.5 text-[10px] font-semibold text-[#8A631D]">
-                              Elite
-                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleDemoBroker('riyadh')}
+                            className="flex flex-col justify-between rounded-2xl bg-[#F4F2ED] px-3 py-2.5 text-left text-xs transition-all ring-1 ring-inset ring-black/[0.06] hover:bg-white hover:shadow-ios-sm disabled:opacity-50"
+                          >
+                            <div className="font-semibold text-[#141517]">Sultan Al-Harbi</div>
+                            <div className="mt-0.5 text-[11px] text-[#686C74] tabular-nums">
+                              REGA FAL • Riyadh
+                            </div>
                           </button>
                         </div>
                       </div>
@@ -1228,24 +1347,33 @@ export function AuthSheet({
                         <div className="text-[11px] font-semibold uppercase tracking-wider text-[#686C74]">
                           Board Preview — Institutional Developer Partners
                         </div>
-                        <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-3">
                           <button
                             type="button"
                             disabled={busy}
                             onClick={() => void handleDemoDeveloper('cairo')}
-                            className="rounded-2xl bg-[#F4F2ED] px-3.5 py-2.5 text-left text-xs ring-1 ring-inset ring-black/[0.06] transition-all hover:bg-white hover:shadow-ios-sm"
+                            className="rounded-2xl bg-[#F4F2ED] px-3 py-2.5 text-left text-xs ring-1 ring-inset ring-black/[0.06] transition-all hover:bg-white hover:shadow-ios-sm"
                           >
-                            <div className="font-semibold text-[#141517]">SODIC &amp; Emaar Misr</div>
-                            <div className="text-[11px] text-[#686C74]">Cairo Heatmap SaaS</div>
+                            <div className="font-semibold text-[#141517]">SODIC &amp; Emaar</div>
+                            <div className="text-[11px] text-[#686C74]">Cairo Heatmap</div>
                           </button>
                           <button
                             type="button"
                             disabled={busy}
                             onClick={() => void handleDemoDeveloper('dubai')}
-                            className="rounded-2xl bg-[#F4F2ED] px-3.5 py-2.5 text-left text-xs ring-1 ring-inset ring-black/[0.06] transition-all hover:bg-white hover:shadow-ios-sm"
+                            className="rounded-2xl bg-[#F4F2ED] px-3 py-2.5 text-left text-xs ring-1 ring-inset ring-black/[0.06] transition-all hover:bg-white hover:shadow-ios-sm"
                           >
-                            <div className="font-semibold text-[#141517]">Emaar Properties</div>
-                            <div className="text-[11px] text-[#686C74]">Dubai Heatmap SaaS</div>
+                            <div className="font-semibold text-[#141517]">Emaar UAE</div>
+                            <div className="text-[11px] text-[#686C74]">Dubai Heatmap</div>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleDemoDeveloper('riyadh')}
+                            className="rounded-2xl bg-[#F4F2ED] px-3 py-2.5 text-left text-xs ring-1 ring-inset ring-black/[0.06] transition-all hover:bg-white hover:shadow-ios-sm"
+                          >
+                            <div className="font-semibold text-[#141517]">ROSHN &amp; Diriyah</div>
+                            <div className="text-[11px] text-[#686C74]">Riyadh KSA</div>
                           </button>
                         </div>
                       </div>

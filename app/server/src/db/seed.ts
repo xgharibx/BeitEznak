@@ -215,6 +215,59 @@ const SEED_BROKERS: Broker[] = [
     complianceStrikes: 0,
     suspended: false,
   },
+
+  // Riyadh (KSA) — 3 REGA FAL vetted advisors (1 Elite, 1 Pro, 1 Standard)
+  {
+    id: 'BRK-RUH-01',
+    name: 'Sultan Al-Qahtani',
+    agencyName: 'Diriyah Sovereign Realty',
+    market: 'riyadh',
+    districts: ['Hittin', 'Diriyah', 'KAFD'],
+    licenseAuthority: 'REGA_FAL',
+    licenseNumber: 'FAL-1100482190',
+    licenseVerified: true,
+    tier: 'elite',
+    meritScore: 96,
+    responseSlaMinutes: 4,
+    accuracyRate: 99,
+    closedDeals: 28,
+    complianceStrikes: 0,
+    suspended: false,
+  },
+  {
+    id: 'BRK-RUH-02',
+    name: 'Noura Al-Harbi',
+    agencyName: 'KAFD Prime Advisory',
+    market: 'riyadh',
+    districts: ['KAFD', 'Al Olaya', 'Al Malqa'],
+    licenseAuthority: 'REGA_FAL',
+    licenseNumber: 'FAL-1100592014',
+    licenseVerified: true,
+    tier: 'pro',
+    meritScore: 87,
+    responseSlaMinutes: 9,
+    accuracyRate: 95,
+    closedDeals: 16,
+    complianceStrikes: 0,
+    suspended: false,
+  },
+  {
+    id: 'BRK-RUH-03',
+    name: 'Faisal Al-Dossary',
+    agencyName: 'Olaya Residences',
+    market: 'riyadh',
+    districts: ['Al Narjis', 'Al Malqa', 'Al Olaya'],
+    licenseAuthority: 'REGA_FAL',
+    licenseNumber: 'FAL-1100731905',
+    licenseVerified: true,
+    tier: 'standard',
+    meritScore: 76,
+    responseSlaMinutes: 16,
+    accuracyRate: 91,
+    closedDeals: 7,
+    complianceStrikes: 0,
+    suspended: false,
+  },
 ];
 
 export function seedInitialData(coreDb: CoreDb, vaultDb: VaultDb): void {
@@ -660,6 +713,7 @@ export function seedInitialData(coreDb: CoreDb, vaultDb: VaultDb): void {
   // Seed Broker Compliance SaaS Seat Subscriptions (covering 100% telecom COGS)
   for (const broker of SEED_BROKERS) {
     const isDubai = broker.market === 'dubai';
+    const isRiyadh = broker.market === 'riyadh';
     const planKey =
       broker.tier === 'elite'
         ? 'elite_desk'
@@ -674,11 +728,11 @@ export function seedInitialData(coreDb: CoreDb, vaultDb: VaultDb): void {
           : 'Standard Verified Seat';
     const monthlyFee =
       planKey === 'elite_desk'
-        ? isDubai
+        ? isDubai || isRiyadh
           ? 1100
           : 8500
         : planKey === 'pro_compliance'
-          ? isDubai
+          ? isDubai || isRiyadh
             ? 450
             : 3500
           : 0;
@@ -690,12 +744,128 @@ export function seedInitialData(coreDb: CoreDb, vaultDb: VaultDb): void {
       planKey,
       planLabel,
       monthlyFee,
-      currency: isDubai ? 'AED' : 'EGP',
+      currency: isDubai ? 'AED' : isRiyadh ? 'SAR' : 'EGP',
       maskedMinutesIncluded,
       status: 'active',
       updatedAt: isoHoursAgo(72),
     });
   }
+
+  // ---------------------------------------------------------------------------
+  // PHASE 4 SEED: Riyadh (KSA · SAR) Zero-Phone Ghost Gold Buyer BUY-6310 + Session
+  // ---------------------------------------------------------------------------
+  coreDb.createBuyer({
+    blindBuyerId: 'BUY-6310',
+    market: 'riyadh',
+    intentTier: 'gold',
+    trustScore: 94,
+    showUpRate: 100,
+    holdStatus: 'released',
+    holdAmountDisplay: 'SAR 2,500 Refundable Hold',
+    financialBadge: 'Mortgage Pre-Qualified: SAR 4.5M · Al Rajhi Home Finance',
+    quietHours: { start: '22:00', end: '09:00' },
+    ghostMode: true,
+    authMode: 'ghost_key',
+    pausedHunt: false,
+    referralCode: 'IZN-6310',
+    referredByCode: null,
+    referralBonusCredit: null,
+    createdAt: isoHoursAgo(20),
+  });
+  vaultDb.storeGhostCredential({
+    blindBuyerId: 'BUY-6310',
+    recoveryKey: 'BZN-GHOST-RIYADH-2026',
+  });
+  coreDb.createBrief({
+    id: 'BRF-RUH-6310',
+    blindBuyerId: 'BUY-6310',
+    market: 'riyadh',
+    transactionType: 'buy',
+    district: 'Hittin',
+    unitType: '4BR Villa',
+    budgetMin: 3_600_000,
+    budgetMax: 4_800_000,
+    currency: 'SAR',
+    paymentMode: 'mortgage',
+    downPayment: 900_000,
+    timelineDays: 60,
+    notes:
+      'Zero-phone Riyadh buyer seeking modern smart villa in Hittin or Diriyah corridor, REGA FAL licensed advisors only.',
+    clarityScore: 95,
+    intentTier: 'gold',
+    buyerTrustScore: 94,
+    financialBadge: 'Mortgage Pre-Qualified: SAR 4.5M · Al Rajhi Home Finance',
+    status: 'matched',
+    matchedBrokerIds: ['BRK-RUH-01', 'BRK-RUH-02'],
+    createdAt: isoHoursAgo(18),
+  });
+  const ruhAudit = auditProposal({
+    market: 'riyadh',
+    district: 'Hittin',
+    areaSqm: 340,
+    totalPrice: 4_250_000,
+    downPayment: 850_000,
+    installmentYears: 15,
+    maintenanceFeePct: 2,
+    deliveryYear: 2027,
+    briefBudgetMax: 4_800_000,
+  });
+  coreDb.createProposal({
+    id: 'PROP-RUH-01',
+    briefId: 'BRF-RUH-6310',
+    brokerId: 'BRK-RUH-01',
+    projectName: 'Diriyah Sovereign Villas — Hittin',
+    district: 'Hittin',
+    unitType: '4BR Villa',
+    areaSqm: 340,
+    totalPrice: 4_250_000,
+    downPayment: 850_000,
+    installmentYears: 15,
+    monthlyInstallment: ruhAudit.monthlyInstallment,
+    maintenanceFeePct: 2,
+    deliveryYear: 2027,
+    notes: 'Direct REGA FAL verified villa with private courtyard, Wafi-escrow compliant delivery.',
+    aiAudit: ruhAudit.aiAudit,
+    status: 'shortlisted',
+    createdAt: isoHoursAgo(15),
+  });
+  const ruhRoute = vaultDb.allocateProxyRoute({
+    sessionId: 'SES-RUH-6310',
+    blindBuyerId: 'BUY-6310',
+    brokerId: 'BRK-RUH-01',
+    market: 'riyadh',
+    explicitProxyDid: '+966 11 510 6310',
+    ttlDays: 7,
+  });
+  coreDb.createSession({
+    id: 'SES-RUH-6310',
+    briefId: 'BRF-RUH-6310',
+    blindBuyerId: 'BUY-6310',
+    brokerId: 'BRK-RUH-01',
+    proxyDid: ruhRoute.proxyDid,
+    ttlExpiresAt: ruhRoute.ttlExpiresAt,
+    createdAt: isoHoursAgo(12),
+  });
+  coreDb.addChatMessage({
+    id: 'MSG-RUH-01',
+    sessionId: 'SES-RUH-6310',
+    senderRole: 'system',
+    senderLabel: 'BeitEznak Shield',
+    body: 'Zero-Phone Ghost channel active for Riyadh (REGA FAL verified). Audio calls run over encrypted WebRTC with zero phone number on file.',
+    redacted: false,
+    redactionReason: null,
+    createdAt: isoHoursAgo(12),
+  });
+  coreDb.addChatMessage({
+    id: 'MSG-RUH-02',
+    sessionId: 'SES-RUH-6310',
+    senderRole: 'broker',
+    senderLabel: 'Sultan Al-Qahtani (Diriyah Sovereign Realty)',
+    body: 'Welcome BUY-6310. The Hittin 340 sqm corner villa is Wafi-verified and aligns with your Al Rajhi pre-qualification.',
+    redacted: false,
+    redactionReason: null,
+    createdAt: isoHoursAgo(10),
+  });
 
   // Seed Verified Primary Developer Inventory (Portal C)
   const seedInventory = [
@@ -795,8 +965,56 @@ export function seedInitialData(coreDb: CoreDb, vaultDb: VaultDb): void {
       unitsAvailable: 18,
       verifiedAt: isoHoursAgo(2),
     },
+    {
+      id: 'INV-RUH-01',
+      developerName: 'ROSHN Group',
+      projectName: 'SEDRA Phase 3 — North Riyadh',
+      market: 'riyadh' as const,
+      district: 'Al Narjis',
+      unitType: '4BR Villa',
+      areaSqm: 310,
+      officialPrice: 2_890_000,
+      currency: 'SAR' as const,
+      minDownPaymentPct: 10,
+      maxInstallmentYears: 20,
+      deliveryYear: 2027,
+      unitsAvailable: 16,
+      verifiedAt: isoHoursAgo(3),
+    },
+    {
+      id: 'INV-RUH-02',
+      developerName: 'Diriyah Company',
+      projectName: 'Diriyah Gate Private Residences',
+      market: 'riyadh' as const,
+      district: 'Diriyah',
+      unitType: '4BR Villa',
+      areaSqm: 365,
+      officialPrice: 4_850_000,
+      currency: 'SAR' as const,
+      minDownPaymentPct: 15,
+      maxInstallmentYears: 15,
+      deliveryYear: 2028,
+      unitsAvailable: 6,
+      verifiedAt: isoHoursAgo(2),
+    },
   ];
   for (const item of seedInventory) {
     coreDb.createDeveloperInventoryItem(item);
   }
+
+  // Seed one historical resolved dispute in the Ops Arbitration Desk
+  coreDb.createDisputeCase({
+    id: 'DSP-SEED-01',
+    sessionId: 'SES-DXB-7104',
+    market: 'dubai',
+    openedByRole: 'buyer',
+    blindBuyerId: 'BUY-7104',
+    brokerId: 'BRK-DXB-04',
+    category: 'bait_pricing',
+    summary: 'Historical audit: Golf Grand flash quote flagged 31% below Dubai Hills median.',
+    status: 'penalty_applied',
+    resolutionNote: 'AI Proposal Auditor confirmed bait anomaly; -4 Merit penalty recorded.',
+    createdAt: isoHoursAgo(18),
+    resolvedAt: isoHoursAgo(16),
+  });
 }
